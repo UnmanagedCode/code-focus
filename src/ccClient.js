@@ -35,12 +35,18 @@ export function createCcClient({ baseUrl, fetch: doFetch = globalThis.fetch, tim
     }
     const chunks = [];
     let size = 0;
-    if (res.body) {
-      for await (const chunk of res.body) {
-        size += chunk.length;
-        if (size > maxBytes) { await res.body.cancel?.().catch(() => {}); throw new CcUnavailable(`cc response exceeds ${maxBytes} bytes`); }
-        chunks.push(chunk);
+    try {
+      if (res.body) {
+        for await (const chunk of res.body) {
+          size += chunk.length;
+          if (size > maxBytes) throw new CcUnavailable(`cc response exceeds ${maxBytes} bytes`);
+          chunks.push(chunk);
+        }
       }
+    } catch (err) {
+      await res.body?.cancel?.().catch(() => {});
+      if (err instanceof CcUnavailable) throw err;
+      throw new CcUnavailable(`cc unreachable: ${err.message}`);
     }
     return { status: res.status, text: Buffer.concat(chunks).toString('utf8') };
   }

@@ -58,3 +58,22 @@ test('locate: 200 gives {archived}, 404 gives null, another status throws', asyn
   assert.equal(await cc.locate('missing'), null);
   await assert.rejects(cc.locate('boom'), { code: 'CC_UNAVAILABLE' });
 });
+
+test('a body that stalls after the headers (timeout firing mid-body) is CC_UNAVAILABLE for instances() and locate(), not a raw error', async () => {
+  const stall = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write(req.url === '/api/instances' ? '[{"id":' : '{"arch');
+  });
+  await new Promise((r) => stall.listen(0, '127.0.0.1', r));
+  try {
+    const cc = createCcClient({ baseUrl: `http://127.0.0.1:${stall.address().port}`, timeoutMs: 100 });
+    const a = await cc.instances().catch((e) => e);
+    assert.equal(a.code, 'CC_UNAVAILABLE', String(a));
+    assert.equal(a.status, 503);
+    const b = await cc.locate('s').catch((e) => e);
+    assert.equal(b.code, 'CC_UNAVAILABLE', String(b));
+  } finally {
+    stall.closeAllConnections();
+    await new Promise((r) => stall.close(r));
+  }
+});
