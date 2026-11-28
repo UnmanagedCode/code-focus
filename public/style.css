@@ -1,0 +1,139 @@
+/* Standalone fallback: a one-time snapshot of code-conductor's tokens; never re-synced. */
+@layer fallback {
+
+/* Light palette. Neutrals are a faintly warm zinc so the coral accent sits
+   naturally; status hues are shared by both themes and only shift lightness. */
+:root {
+  --radius: 0.75rem;
+
+  --background: oklch(0.99 0.002 60);
+  --foreground: oklch(0.2 0.01 50);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.66 0.17 38);
+  --primary-foreground: oklch(0.99 0.01 60);
+  --secondary: oklch(0.96 0.005 60);
+  --secondary-foreground: oklch(0.25 0.01 50);
+  --muted: oklch(0.965 0.004 60);
+  --muted-foreground: oklch(0.52 0.012 55);
+  --accent: oklch(0.955 0.02 45);
+  --accent-foreground: oklch(0.35 0.08 38);
+  --destructive: oklch(0.58 0.22 25);
+  --border: oklch(0.915 0.006 60);
+  --input: oklch(0.9 0.006 60);
+  --ring: oklch(0.66 0.17 38 / 0.5);
+
+  --sidebar: oklch(0.975 0.004 60);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-accent: oklch(0.94 0.008 60);
+
+  --success: oklch(0.62 0.15 155);
+  --warning: oklch(0.74 0.15 75);
+  --info: oklch(0.6 0.14 245);
+  --plan: oklch(0.58 0.17 290);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.17 0.006 50);
+  --foreground: oklch(0.95 0.005 60);
+  --card: oklch(0.205 0.007 50);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.22 0.008 50);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.72 0.16 40);
+  --primary-foreground: oklch(0.18 0.02 40);
+  --secondary: oklch(0.25 0.008 50);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.24 0.007 50);
+  --muted-foreground: oklch(0.68 0.012 55);
+  --accent: oklch(0.28 0.03 40);
+  --accent-foreground: oklch(0.9 0.05 45);
+  --destructive: oklch(0.66 0.2 25);
+  --border: oklch(0.29 0.008 50);
+  --input: oklch(0.32 0.008 50);
+  --ring: oklch(0.72 0.16 40 / 0.5);
+
+  --sidebar: oklch(0.15 0.006 50);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: oklch(0.26 0.008 50);
+  --sidebar-accent: oklch(0.23 0.008 50);
+
+  --success: oklch(0.72 0.15 155);
+  --warning: oklch(0.8 0.14 80);
+  --info: oklch(0.72 0.12 245);
+  --plan: oklch(0.72 0.14 290);
+}
+}
+
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }
+body {
+  margin: 0 auto;
+  padding: 1rem 1.25rem 3rem;
+  max-width: var(--cc-session-width, 56rem);
+  background: var(--background);
+  color: var(--foreground);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+h1 { font-size: 1.4rem; margin: 0 0 0.75rem; }
+h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+button, input, textarea { font: inherit; color: inherit; }
+button {
+  background: var(--secondary); color: var(--secondary-foreground);
+  border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px);
+  padding: 0.2rem 0.6rem; cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+input, textarea {
+  background: var(--card); border: 1px solid var(--input);
+  border-radius: calc(var(--radius) - 4px); padding: 0.25rem 0.5rem;
+}
+form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: flex-start; margin: 0.4rem 0; }
+form input[name='title'], form textarea { flex: 1 1 100%; }
+form input[name='text'] { flex: 1 1 12rem; }
+.toolbar { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 0.75rem; align-items: flex-start; }
+.toolbar form { width: 100%; }
+.banner { margin: 0; color: var(--destructive); }
+.banner:empty { display: none; }
+.card {
+  background: var(--card); color: var(--card-foreground);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 0.9rem 1rem; margin-bottom: 1rem;
+}
+.card-head { display: flex; flex-direction: column; gap: 0.3rem; }
+.card-actions { display: flex; gap: 0.4rem; align-items: center; }
+.description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted-foreground); }
+.todos, .rows { list-style: none; margin: 0.5rem 0; padding: 0; }
+.todo { display: flex; gap: 0.5rem; align-items: center; padding: 0.15rem 0; }
+.todo-text { flex: 1; overflow-wrap: anywhere; }
+.todo[data-done='true'] .todo-text { text-decoration: line-through; color: var(--muted-foreground); }
+.sessions { margin-top: 0.75rem; border-top: 1px solid var(--border); padding-top: 0.5rem; }
+.group-head { font-size: 0.8rem; font-weight: 600; margin: 0.6rem 0 0.2rem; }
+.tone-waiting { color: var(--warning); }
+.tone-running { color: var(--success); }
+.tone-finished, .tone-inactive { color: var(--muted-foreground); }
+.row-line { display: flex; gap: 0.3rem; align-items: stretch; }
+.row-main {
+  flex: 1; display: flex; gap: 0.6rem; align-items: baseline; text-align: left;
+  padding: 0.3rem 0.5rem; border-radius: calc(var(--radius) - 4px);
+  background: transparent; border: 1px solid transparent; overflow-wrap: anywhere;
+}
+button.row-main:hover { background: var(--accent); }
+div.row-main { cursor: default; }
+.row-main .label { flex: 1 1 auto; min-width: 0; }
+.row-main .muted { flex: 0 0 auto; }
+.label { overflow-wrap: anywhere; }
+.label.unread { font-weight: 700; }
+.muted { color: var(--muted-foreground); font-size: 0.85em; }
+.detach { background: transparent; border-color: transparent; color: var(--muted-foreground); }
+.refusal { margin: 0.1rem 0.5rem 0.3rem; color: var(--destructive); font-size: 0.85em; }
+.picker { margin-top: 0.6rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--popover); color: var(--popover-foreground); }
+.picker li { display: flex; gap: 0.5rem; align-items: center; margin: 0.15rem 0; }
+.picker li { flex-wrap: wrap; min-width: 0; }
+.picker li button { text-align: left; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.row-head { display: flex; justify-content: space-between; align-items: center; }
+.tag { font-size: 0.75em; color: var(--muted-foreground); }
