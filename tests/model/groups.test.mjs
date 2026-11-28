@@ -50,7 +50,7 @@ test('live rows follow top-pane order (conductor first, newest first); inactive 
 
 test('empty groups are omitted and groups follow GROUP_ORDER; headings use cc words plus Inactive', () => {
   assert.deepEqual(attachedGroups([], [], new Map()), []);
-  const g = attachedGroups(att('gone', 'f'), [inst({ sessionId: 'f' })], new Map());
+  const g = attachedGroups(att('gone', 'f'), [inst({ sessionId: 'f' })], new Map([['gone', 'ended']]));
   assert.deepEqual(keys(g), ['finished', 'inactive']);
   assert.deepEqual(GROUP_ORDER, ['waiting', 'running', 'finished', 'inactive']);
   assert.deepEqual(HEADINGS, { waiting: 'Waiting on you', running: 'Running', finished: 'Finished', inactive: 'Inactive' });

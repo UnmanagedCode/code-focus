@@ -59,7 +59,7 @@ export function attachedGroups(attachments, instances, reasons) {
       // live, but outside the top pane (a conducted worker, or a sessionless row)
       live.push({ ...liveRow(entryOf(found.inst, false)), idx: Infinity, attachIndex });
     } else {
-      inactive.push({ sessionId: att.sessionId, label: att.label, reason: reasons.get(att.sessionId) ?? 'unknown', unread: false });
+      inactive.push({ sessionId: att.sessionId, label: att.label, reason: reasons.get(att.sessionId), unread: false });
     }
   });
   live.sort((a, b) => a.idx - b.idx || a.attachIndex - b.attachIndex);
