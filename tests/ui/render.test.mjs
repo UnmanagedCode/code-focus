@@ -11,9 +11,14 @@ function setup({ bridge, view, picker, send } = {}) {
   const root = win.document.createElement('main');
   win.document.body.appendChild(root);
   const sent = [];
-  const state = { view, picker };
+  // gate: a promise `api/view` reads wait on; viewOk: false makes them fail.
+  const state = { view, picker, gate: null, viewOk: true };
   const api = {
-    getJson: async (p) => ({ ok: true, status: 200, body: p === 'api/view' ? state.view : state.picker }),
+    getJson: async (p) => {
+      if (p === 'api/view' && state.gate) await state.gate;
+      if (p === 'api/view' && !state.viewOk) return { ok: false, status: 502, body: null };
+      return { ok: true, status: 200, body: p === 'api/view' ? state.view : state.picker };
+    },
     send: async (method, path, body) => { sent.push({ method, path, body }); return send ? send(method, path, body) : { ok: true, status: 200, body: {} }; },
   };
   let queued = null;
@@ -211,6 +216,218 @@ test('while focus is in a form a changed card list is deferred; session sections
   assert.ok(q(s, '[data-session-row="n"]'), 'session sections still refresh');
   q(s, '[data-cancel]').click();
   assert.equal(q(s, 'h2').textContent, 'Changed elsewhere');
+});
+
+test('a change submitted from a focused form renders at once and closes the form', async () => {
+  const s = await boot({
+    view: view([card()]),
+    send: async (method, path) => {
+      s.state.view = path.endsWith('/todos')
+        ? view([card({ todos: [{ id: 't1', text: 'Write it', done: false }] })])
+        : view([card({ title: 'Brand new' })]);
+      return { ok: true, status: 201, body: {} };
+    },
+  });
+  q(s, '[data-new]').click();
+  const title = q(s, '[data-new-card] [name=title]');
+  title.value = 'Brand new';
+  title.focus();
+  q(s, '[data-new-card]').dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(q(s, 'h2').textContent, 'Brand new');
+  assert.ok(!q(s, '[data-new-card]'), 'the form closed');
+
+  const text = q(s, '[data-add-todo] [name=text]');
+  text.value = 'Write it';
+  text.focus();
+  q(s, '[data-add-todo]').dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(qa(s, '.todo').length, 1);
+});
+
+test('a second submit while a change is in flight sends nothing', async () => {
+  let release;
+  const s = await boot({
+    view: view([]),
+    send: () => new Promise((r) => { release = () => { s.state.view = view([card({ title: 'Once' })]); r({ ok: true, status: 201, body: {} }); }; }),
+  });
+  q(s, '[data-new]').click();
+  const form = q(s, '[data-new-card]');
+  form.querySelector('[name=title]').value = 'Once';
+  form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(s.sent.length, 1);
+  release();
+  await flush();
+  assert.equal(qa(s, 'h2').length, 1);
+});
+
+const submitEvent = (s, form) => form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+const holdViews = (s) => { let open; s.state.gate = new Promise((r) => { open = r; }); return () => { s.state.gate = null; open(); }; };
+
+test('a change from one control leaves a draft typed into another card\'s edit form intact while its view read is pending', async () => {
+  const s = await boot({ view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]) });
+  const release = holdViews(s);
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  await flush();
+  q(s, '[data-edit="B"]').click();
+  const input = q(s, '[data-edit-card="B"] input');
+  input.value = 'half typed';
+  input.focus();
+  s.state.view = view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: true }] }), card({ id: 'B', title: 'Bee' })]);
+  release();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input').value, 'half typed');
+  assert.ok(q(s, '[data-card="A"] [data-done="true"]'), 'the change itself rendered');
+});
+
+test('a form opened while a change is being written stays open when that change lands', async () => {
+  let land;
+  const s = await boot({
+    view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]),
+    send: () => new Promise((r) => { land = () => r({ ok: true, status: 200, body: {} }); }),
+  });
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  q(s, '[data-edit="B"]').click();
+  q(s, '[data-edit-card="B"] input').value = 'mid-write';
+  land();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input')?.value, 'mid-write');
+});
+
+test('adding a todo on one card keeps a todo draft typed on another card', async () => {
+  const s = await boot({ view: view([card({ id: 'A' }), card({ id: 'B', title: 'Bee' })]) });
+  q(s, '[data-add-todo="B"] input').value = 'draft for B';
+  const a = q(s, '[data-add-todo="A"] input');
+  a.value = 'for A';
+  submitEvent(s, q(s, '[data-add-todo="A"]'));
+  await flush();
+  assert.equal(q(s, '[data-add-todo="B"] input').value, 'draft for B');
+  assert.equal(q(s, '[data-add-todo="A"] input').value, '', 'the submitted form is cleared');
+});
+
+test('after a successful write whose view read fails, the submitted form is closed or cleared so it cannot be resent', async () => {
+  const s = await boot({ view: view([card()]) });
+  s.state.viewOk = false;
+  q(s, '[data-new]').click();
+  q(s, '[data-new-card] [name=title]').value = 'Once';
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  assert.ok(!q(s, '[data-new-card]'), 'the new-card form is gone');
+  assert.match(q(s, '.banner').textContent, /unreachable/);
+  q(s, '[data-add-todo] input').value = 'todo once';
+  submitEvent(s, q(s, '[data-add-todo]'));
+  await flush();
+  assert.equal(q(s, '[data-add-todo] input').value, '', 'the add-todo input is cleared');
+  assert.equal(s.sent.length, 2);
+});
+
+test('a forced refresh rebuilds and closes the submitted form even when the card data is unchanged', async () => {
+  const s = await boot({ view: view([card()]) });
+  q(s, '[data-edit="c1"]').click();
+  submitEvent(s, q(s, '[data-edit-card]'));
+  await flush();
+  assert.ok(!q(s, '[data-edit-card]'), 'the form closed');
+  assert.ok(q(s, '[data-edit="c1"]'));
+});
+
+test('the lock holds across the view read: a second Delete while the view is pending sends nothing', async () => {
+  const s = await boot({ view: view([card({ todos: [{ id: 't', text: 'T', done: false }] })]) });
+  const release = holdViews(s);
+  q(s, '[data-delete-todo="t"]').click();
+  await flush();
+  q(s, '[data-delete-todo="t"]').click();
+  await flush();
+  assert.equal(s.sent.length, 1);
+  release();
+  await flush();
+  assert.equal(s.sent.length, 1);
+});
+
+test('a failed change releases the lock: the next change is sent', async () => {
+  let n = 0;
+  const s = await boot({ view: view([card()]), send: async () => (++n === 1 ? { ok: false, status: 400, body: { error: 'nope' } } : { ok: true, status: 201, body: {} }) });
+  q(s, '[data-new]').click();
+  q(s, '[data-new-card] [name=title]').value = 'T';
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  assert.equal(s.sent.length, 2);
+});
+
+test('a dropped call leaves the banner as it was', async () => {
+  let n = 0;
+  const s = await boot({ view: view([card()]), send: () => (++n === 1 ? Promise.resolve({ ok: false, status: 400, body: { error: 'earlier failure' } }) : new Promise(() => {})) });
+  q(s, '[data-new]').click();
+  q(s, '[data-new-card] [name=title]').value = 'T';
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  assert.equal(s.sent.length, 2, 'the third submit was dropped');
+  assert.equal(q(s, '.banner').textContent, 'earlier failure');
+});
+
+test('editing a todo\'s text from its edit form sends the text, closes the form and shows the new text', async () => {
+  const todo = (text) => ({ id: 't', text, done: false });
+  const s = await boot({
+    view: view([card({ todos: [todo('Old text')] })]),
+    send: async () => { s.state.view = view([card({ todos: [todo('New text')] })]); return { ok: true, status: 200, body: {} }; },
+  });
+  q(s, '[data-edit-todo-btn="t"]').click();
+  q(s, '[data-edit-todo="t"] input').value = 'New text';
+  submitEvent(s, q(s, '[data-edit-todo="t"]'));
+  await flush();
+  assert.deepEqual(s.sent, [{ method: 'PATCH', path: 'api/cards/c1/todos/t', body: { text: 'New text' } }]);
+  assert.ok(!q(s, '[data-edit-todo]'), 'the edit form closed');
+  assert.equal(q(s, '.todo-text').textContent, 'New text');
+});
+
+test('a change landing elsewhere puts focus and the caret back in the field the user was typing in', async () => {
+  const s = await boot({ view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]) });
+  q(s, '[data-edit="B"]').click();
+  const input = q(s, '[data-edit-card="B"] input');
+  input.value = 'abcdef';
+  input.focus();
+  input.setSelectionRange(2, 4);
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  await flush();
+  const now = q(s, '[data-edit-card="B"] input');
+  assert.ok(now !== input, 'the form was rebuilt');
+  assert.ok(s.win.document.activeElement === now, 'focus restored');
+  assert.deepEqual([now.selectionStart, now.selectionEnd], [2, 4]);
+});
+
+test('a change landing while the frame\'s document has no focus keeps the draft but does not take focus', async () => {
+  const s = await boot({ view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]) });
+  q(s, '[data-edit="B"]').click();
+  const input = q(s, '[data-edit-card="B"] input');
+  input.value = 'kept';
+  input.focus();
+  s.win.document.hasFocus = () => false; // the user is in cc's own UI
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input').value, 'kept');
+  assert.ok(s.win.document.activeElement !== q(s, '[data-edit-card="B"] input'), 'focus was not pulled back');
+});
+
+test('a card edit landing leaves a different card\'s edit form, opened while it was being written, open with its draft', async () => {
+  let land;
+  const s = await boot({
+    view: view([card({ id: 'A' }), card({ id: 'B', title: 'Bee' })]),
+    send: () => new Promise((r) => { land = () => r({ ok: true, status: 200, body: {} }); }),
+  });
+  q(s, '[data-edit="A"]').click();
+  submitEvent(s, q(s, '[data-edit-card="A"]'));
+  q(s, '[data-edit="B"]').click();
+  q(s, '[data-edit-card="B"] input').value = 'B draft';
+  land();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input')?.value, 'B draft');
 });
 
 test('with cc unavailable the banner says so and attached sessions render as a plain list', async () => {

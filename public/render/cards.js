@@ -27,10 +27,10 @@ function todoItem(card, todo, ctx) {
       el('input', { name: 'text', value: todo.text, 'aria-label': 'Todo text', required: true }),
       el('button', { type: 'submit' }, 'Save'),
       listen(el('button', { type: 'button', 'data-cancel': true }, 'Cancel'), 'click', () => actions.closeForms()));
-    return el('li', null, submitOf(form, (d) => actions.updateTodo(card.id, todo.id, { text: d.get('text') })));
+    return el('li', null, submitOf(form, (d) => actions.editTodoText(card.id, todo.id, d.get('text'))));
   }
   const box = el('input', { type: 'checkbox', checked: todo.done, 'aria-label': `Done: ${todo.text}` });
-  listen(box, 'change', () => actions.updateTodo(card.id, todo.id, { done: box.checked }));
+  listen(box, 'change', () => actions.tickTodo(card.id, todo.id, box.checked));
   return el('li', { class: 'todo', 'data-todo': todo.id, 'data-done': todo.done ? 'true' : null },
     box, el('span', { class: 'todo-text' }, todo.text),
     listen(el('button', { type: 'button', 'data-edit-todo-btn': todo.id }, 'Edit'), 'click', () => actions.editTodo(card.id, todo.id)),
