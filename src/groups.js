@@ -17,7 +17,9 @@ export function liveInstanceFor(sid, instances) {
 
 function liveRow(entry) {
   const group = stripGroupOf(entry);
-  return { group, row: { sessionId: entry.sessionId, label: entry.label, reason: entryReason(entry, group, entry.unread), unread: entry.unread } };
+  // cc reads an unseen turn end in Finished only (Strip.tsx unreadOf).
+  const unread = group === 'finished' && entry.unread;
+  return { group, row: { sessionId: entry.sessionId, label: entry.label, reason: entryReason(entry, group, unread), unread } };
 }
 
 function assemble(buckets) {

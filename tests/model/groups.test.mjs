@@ -75,3 +75,16 @@ test('pickerGroups is exactly the top-pane set: conductors and hand sessions, no
   assert.deepEqual(keys(g), ['waiting', 'running']);
   assert.deepEqual(g.flatMap((x) => x.rows.map((r) => r.sessionId)), ['c', 'h']);
 });
+
+test('only a Finished row is unread (bold): a waiting or running row with unread turn marks is not, in cards and in the picker', () => {
+  const marks = { turnEndSeq: 5, viewedSeq: 0 };
+  const list = [
+    inst({ sessionId: 'w', awaitingUser: 'question', ...marks }),
+    inst({ sessionId: 'r', status: 'turn', ...marks }),
+    inst({ sessionId: 'f', ...marks }),
+  ];
+  const unread = (groups) => Object.fromEntries(groups.flatMap((g) => g.rows.map((r) => [r.sessionId, r.unread])));
+  const expected = { w: false, r: false, f: true };
+  assert.deepEqual(unread(attachedGroups(att('w', 'r', 'f'), list, new Map())), expected);
+  assert.deepEqual(unread(pickerGroups(list)), expected);
+});
