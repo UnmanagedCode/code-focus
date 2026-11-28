@@ -14,10 +14,10 @@ import { inst, conductor } from '../helpers/fixtures.mjs';
 
 const publicDir = path.resolve(import.meta.dirname, '../../public');
 
-async function boot(t, { instances = [], locate = {}, ccUrl, storeFs } = {}) {
+async function boot(t, { instances = [], locate = {}, ccUrl, storeFs, storeLog = () => {} } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'focus-api-'));
   const fake = await startFakeCc({ instances, locate });
-  const store = createStore({ dir, ...(storeFs ? { fs: storeFs(dir), log: () => {} } : {}) });
+  const store = createStore({ dir, ...(storeFs ? { fs: storeFs(dir), log: storeLog } : {}) });
   await store.load();
   const cc = createCcClient({ baseUrl: ccUrl ?? fake.url, timeoutMs: 500 });
   const service = createService({ store, cc, inactive: createInactiveResolver({ cc }), log: () => {} });
@@ -199,6 +199,7 @@ test('500 store errors name the errno code but never leak the data path; the ful
   const logged = [];
   let leak;
   const api = await boot(t, {
+    storeLog: (...args) => logged.push(args),
     storeFs: (dir) => {
       leak = path.join(dir, 'focus.json');
       const boom = () => Promise.reject(Object.assign(new Error(`EACCES: permission denied, open '${leak}'`), { code: 'EACCES' }));
@@ -210,14 +211,36 @@ test('500 store errors name the errno code but never leak the data path; the ful
   assert.match(r.json.error, /EACCES/);
   assert.equal(r.text.includes(api.dir), false, 'no absolute path in the body');
   assert.equal(r.text.includes('focus.json') && r.text.includes('/'), false);
+  assert.equal(logged.length, 1, 'the failure was logged once');
+  const err = logged[0].find((a) => a instanceof Error);
+  assert.ok(err?.message.includes(leak), 'the caught error, path included, reached the server-side log');
 });
 
 test('an unreadable store reports a fixed message with the errno code and no path', async (t) => {
+  const logged = [];
   const api = await boot(t, {
+    storeLog: (...args) => logged.push(args),
     storeFs: (dir) => ({ ...fs, readFile: () => Promise.reject(Object.assign(new Error(`EACCES: denied '${dir}/focus.json'`), { code: 'EACCES' })) }),
   });
   const r = await api.call('GET', '/api/view');
   assert.deepEqual([r.status, r.json.code], [500, 'STORE_UNREADABLE']);
   assert.match(r.json.error, /EACCES/);
   assert.equal(r.text.includes(api.dir), false);
+  assert.equal(logged.length, 1, 'the read failure was logged once');
+  assert.ok(logged[0].find((a) => a instanceof Error)?.message.includes(`${api.dir}/focus.json`), 'the caught error, path included, reached the log');
+});
+
+test('a corrupt store file is 500 STORE_UNREADABLE with no path or file content in the body, and the parse error is logged', async (t) => {
+  const logged = [];
+  const api = await boot(t, {
+    storeLog: (...args) => logged.push(args),
+    storeFs: () => ({ ...fs, readFile: () => Promise.resolve('{ SECRET-not-json') }),
+  });
+  const r = await api.call('GET', '/api/view');
+  assert.deepEqual([r.status, r.json.code], [500, 'STORE_UNREADABLE']);
+  assert.equal(r.text.includes(api.dir), false);
+  assert.equal(r.text.includes('SECRET'), false, 'no file content in the body');
+  assert.equal(logged.length, 1, 'the parse failure was logged once');
+  assert.ok(logged[0].some((a) => a instanceof SyntaxError), 'the caught parse error reached the log');
+  assert.ok(logged[0].some((a) => typeof a === 'string' && a.includes(api.dir)), 'the log line names the file');
 });
