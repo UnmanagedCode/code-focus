@@ -227,3 +227,41 @@ test('polling picks up a new view on each scheduled tick', async () => {
   await s.tick();
   assert.equal(q(s, 'h2').textContent, 'Second');
 });
+
+test('a refusal is cleared by Detach: refuse, detach, re-attach the same session to the same card shows no stale refusal', async () => {
+  const withX = card({ attached: [{ sessionId: 'x', label: 'X' }], groups: [{ key: 'inactive', heading: 'Inactive', rows: [row('x', 'X', 'not found')] }] });
+  const without = card();
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('x', 'X')] }] };
+  let s;
+  s = await boot({
+    bridge: { openSession: async () => ({ ok: false, code: 'SESSION_UNKNOWN' }) },
+    view: view([withX]),
+    picker: pk,
+    send: async (method, path) => {
+      s.state.view = view([method === 'DELETE' ? without : withX]);
+      return { ok: true, status: 200, body: {} };
+    },
+  });
+  q(s, '[data-session-row="x"]').click();
+  await flush();
+  assert.equal(qa(s, '[data-refusal]').length, 1);
+  q(s, '[data-detach="x"]').click();
+  await flush();
+  assert.equal(qa(s, '[data-session-row="x"]').length, 0);
+  q(s, '[data-attach]').click();
+  await flush();
+  q(s, '[data-pick="x"]').click();
+  await flush();
+  assert.equal(qa(s, '[data-session-row="x"]').length, 1, 'the session is attached again');
+  assert.equal(qa(s, '[data-refusal]').length, 0, 'no refusal carried over from before the detach');
+});
+
+test('a refusal is per card: one session on two cards, refused on card A, shows only under card A\'s row', async () => {
+  const mk = (id) => card({ id, groups: [{ key: 'inactive', heading: 'Inactive', rows: [row('x', 'X', 'ended')] }] });
+  const s = await boot({ bridge: { openSession: async () => ({ ok: false, code: 'SESSION_UNKNOWN' }) }, view: view([mk('A'), mk('B')]) });
+  q(s, '[data-card="A"] [data-session-row="x"]').click();
+  await flush();
+  assert.equal(qa(s, '[data-card="A"] [data-refusal]').length, 1);
+  assert.equal(qa(s, '[data-card="B"] [data-refusal]').length, 0);
+  assert.equal(qa(s, '[data-refusal]').length, 1);
+});
