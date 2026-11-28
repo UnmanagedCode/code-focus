@@ -48,7 +48,7 @@ When `CONDUCTOR_URL` is unset or cc is unreachable, the banner says so, attachme
 
 ## Freshness
 
-The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form. That wait applies to background polls only: a change you make re-renders at once and closes or clears only the form you submitted, even if the refresh fails; any other open form keeps what you typed. Only one change is sent at a time; clicks while one is in flight are ignored.
+The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form. That wait applies to background polls only: a change you make re-renders at once and closes or clears the form you submitted (and any form with the same identity, such as the same card's edit form reopened meanwhile), even if the refresh fails; every other open form keeps what you typed and, when the page has focus, your cursor. Only one change is sent at a time; clicks while one is in flight are ignored.
 
 ## Untrusted text
 

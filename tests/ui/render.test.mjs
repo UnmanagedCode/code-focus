@@ -372,6 +372,64 @@ test('a dropped call leaves the banner as it was', async () => {
   assert.equal(q(s, '.banner').textContent, 'earlier failure');
 });
 
+test('editing a todo\'s text from its edit form sends the text, closes the form and shows the new text', async () => {
+  const todo = (text) => ({ id: 't', text, done: false });
+  const s = await boot({
+    view: view([card({ todos: [todo('Old text')] })]),
+    send: async () => { s.state.view = view([card({ todos: [todo('New text')] })]); return { ok: true, status: 200, body: {} }; },
+  });
+  q(s, '[data-edit-todo-btn="t"]').click();
+  q(s, '[data-edit-todo="t"] input').value = 'New text';
+  submitEvent(s, q(s, '[data-edit-todo="t"]'));
+  await flush();
+  assert.deepEqual(s.sent, [{ method: 'PATCH', path: 'api/cards/c1/todos/t', body: { text: 'New text' } }]);
+  assert.ok(!q(s, '[data-edit-todo]'), 'the edit form closed');
+  assert.equal(q(s, '.todo-text').textContent, 'New text');
+});
+
+test('a change landing elsewhere puts focus and the caret back in the field the user was typing in', async () => {
+  const s = await boot({ view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]) });
+  q(s, '[data-edit="B"]').click();
+  const input = q(s, '[data-edit-card="B"] input');
+  input.value = 'abcdef';
+  input.focus();
+  input.setSelectionRange(2, 4);
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  await flush();
+  const now = q(s, '[data-edit-card="B"] input');
+  assert.notEqual(now, input, 'the form was rebuilt');
+  assert.equal(s.win.document.activeElement, now);
+  assert.deepEqual([now.selectionStart, now.selectionEnd], [2, 4]);
+});
+
+test('a change landing while the frame\'s document has no focus keeps the draft but does not take focus', async () => {
+  const s = await boot({ view: view([card({ id: 'A', todos: [{ id: 't', text: 'T', done: false }] }), card({ id: 'B', title: 'Bee' })]) });
+  q(s, '[data-edit="B"]').click();
+  const input = q(s, '[data-edit-card="B"] input');
+  input.value = 'kept';
+  input.focus();
+  s.win.document.hasFocus = () => false; // the user is in cc's own UI
+  q(s, '[data-card="A"] .todo input[type=checkbox]').click();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input').value, 'kept');
+  assert.notEqual(s.win.document.activeElement, q(s, '[data-edit-card="B"] input'), 'focus was not pulled back');
+});
+
+test('a card edit landing leaves a different card\'s edit form, opened while it was being written, open with its draft', async () => {
+  let land;
+  const s = await boot({
+    view: view([card({ id: 'A' }), card({ id: 'B', title: 'Bee' })]),
+    send: () => new Promise((r) => { land = () => r({ ok: true, status: 200, body: {} }); }),
+  });
+  q(s, '[data-edit="A"]').click();
+  submitEvent(s, q(s, '[data-edit-card="A"]'));
+  q(s, '[data-edit="B"]').click();
+  q(s, '[data-edit-card="B"] input').value = 'B draft';
+  land();
+  await flush();
+  assert.equal(q(s, '[data-edit-card="B"] input')?.value, 'B draft');
+});
+
 test('with cc unavailable the banner says so and attached sessions render as a plain list', async () => {
   const c = card({ groups: null, attached: [{ sessionId: 's', label: 'Kept' }] });
   const s = await boot({ view: view([c], { ok: false, error: 'boom' }) });

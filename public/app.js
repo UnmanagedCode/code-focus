@@ -56,7 +56,8 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
       const key = formKeyOf(form);
       if (key) drafts.set(key, [...form.querySelectorAll(FORM_FIELDS)].map((f) => ({ name: f.getAttribute('name'), value: f.value })));
     }
-    const active = root.contains(document.activeElement) ? document.activeElement : null;
+    // Only a document that has focus gets it back: a slow change must not pull focus out of cc's own UI.
+    const active = document.hasFocus() && root.contains(document.activeElement) ? document.activeElement : null;
     const form = active?.closest?.('form');
     const focus = form && formKeyOf(form) ? { key: formKeyOf(form), name: active.getAttribute('name'), start: active.selectionStart, end: active.selectionEnd } : null;
     return { drafts, focus };
@@ -148,6 +149,8 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     }
   }
 
+  const todoPath = (id, todoId) => `api/cards/${encodeURIComponent(id)}/todos/${encodeURIComponent(todoId)}`;
+
   const actions = {
     closeForms() { ui = NO_FORMS(); renderAll(); },
     editCard(id) { ui = { ...NO_FORMS(), editCard: id }; renderAll(); },
@@ -157,10 +160,9 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     updateCard: (id, body) => mutate('PATCH', `api/cards/${encodeURIComponent(id)}`, body, { form: formKey('data-edit-card', id), closes: { field: 'editCard', value: id } }),
     deleteCard: (id) => mutate('DELETE', `api/cards/${encodeURIComponent(id)}`, {}, { form: null, closes: { field: 'confirmDelete', value: id } }),
     addTodo: (id, body) => mutate('POST', `api/cards/${encodeURIComponent(id)}/todos`, body, { form: formKey('data-add-todo', id), closes: null }),
-    updateTodo: (id, todoId, body) => mutate('PATCH', `api/cards/${encodeURIComponent(id)}/todos/${encodeURIComponent(todoId)}`, body,
-      // Editing a todo's text is submitted from its edit form; ticking it is not.
-      'text' in body ? { form: formKey('data-edit-todo', todoId), closes: { field: 'editTodo', value: `${id}\0${todoId}` } } : null),
-    deleteTodo: (id, todoId) => mutate('DELETE', `api/cards/${encodeURIComponent(id)}/todos/${encodeURIComponent(todoId)}`),
+    editTodoText: (id, todoId, text) => mutate('PATCH', todoPath(id, todoId), { text }, { form: formKey('data-edit-todo', todoId), closes: { field: 'editTodo', value: `${id}\0${todoId}` } }),
+    tickTodo: (id, todoId, done) => mutate('PATCH', todoPath(id, todoId), { done }),
+    deleteTodo: (id, todoId) => mutate('DELETE', todoPath(id, todoId)),
     async openPicker(cardId) {
       picker = { cardId, data: null };
       renderSessions();
