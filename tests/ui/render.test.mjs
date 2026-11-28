@@ -1,0 +1,229 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Window } from 'happy-dom';
+import { EVIL } from '../helpers/fixtures.mjs';
+
+// Each test gets its own happy-dom window; the modules read the global `document`.
+function setup({ bridge, view, picker, send } = {}) {
+  const win = new Window({ url: 'http://localhost/plugins/code-focus/' });
+  globalThis.document = win.document;
+  globalThis.FormData = win.FormData;
+  const root = win.document.createElement('main');
+  win.document.body.appendChild(root);
+  const sent = [];
+  const state = { view, picker };
+  const api = {
+    getJson: async (p) => ({ ok: true, status: 200, body: p === 'api/view' ? state.view : state.picker }),
+    send: async (method, path, body) => { sent.push({ method, path, body }); return send ? send(method, path, body) : { ok: true, status: 200, body: {} }; },
+  };
+  let queued = null;
+  const schedule = (fn) => { queued = fn; };
+  return { win, root, sent, state, api, bridge, schedule, tick: async () => { const f = queued; queued = null; await f(); }, mountArgs: { api, bridge, schedule } };
+}
+const row = (sessionId, label, reason = 'working', unread = false) => ({ sessionId, label, reason, unread });
+const card = (over = {}) => ({ id: 'c1', title: 'Card', description: '', todos: [], attached: [], groups: [], ...over });
+const view = (cards, cc = { ok: true }) => ({ cc, cards });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+async function boot(opts) {
+  const { mount } = await import('../../public/app.js');
+  const s = setup(opts);
+  const app = mount(s.root, s.mountArgs);
+  await app.start();
+  return { ...s, app };
+}
+const q = (s, sel) => s.root.querySelector(sel);
+const qa = (s, sel) => [...s.root.querySelectorAll(sel)];
+
+test('untrusted text is inert: hostile card, description, todo and session text renders as literal text with no injected elements or attributes', async () => {
+  for (const evil of EVIL) {
+    const c = card({
+      title: evil, description: evil, todos: [{ id: 't', text: evil, done: false }],
+      attached: [{ sessionId: 's', label: evil }],
+      groups: [{ key: 'running', heading: 'Running', rows: [row('s', evil, evil)] }],
+    });
+    const s = await boot({ bridge: { openSession: async () => ({ ok: true }) }, view: view([c]), picker: { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('s', evil)] }] } });
+    await s.root.querySelector('[data-attach]').click();
+    await flush();
+    assert.equal(q(s, 'h2').textContent, evil);
+    assert.equal(q(s, '.description').textContent, evil);
+    assert.equal(q(s, '.todo-text').textContent, evil);
+    assert.equal(q(s, '[data-session-row] .label').textContent, evil);
+    assert.equal(q(s, '[data-pick] .label').textContent, evil);
+    assert.equal(qa(s, 'img, script, iframe, link').length, 0);
+    for (const n of qa(s, '*')) {
+      for (const a of n.getAttributeNames()) assert.doesNotMatch(a, /^(on|href|src|style)/i, `${n.tagName} ${a}`);
+    }
+  }
+});
+
+test('dom.el refuses on* handlers, style, href, src and script/img/iframe elements', async () => {
+  globalThis.document = new Window().document;
+  const { el } = await import('../../public/lib/dom.js');
+  for (const a of ['onclick', 'onerror', 'style', 'href', 'src', 'xlink:href']) assert.throws(() => el('div', { [a]: 'x' }), /not allowed/, a);
+  for (const t of ['script', 'img', 'iframe', 'link', 'base', 'object']) assert.throws(() => el(t), /not allowed/, t);
+  assert.equal(el('div', null, '<b>x</b>').textContent, '<b>x</b>');
+});
+
+test('group headings render in the given order with their counts, and an empty card shows no group', async () => {
+  const groups = [
+    { key: 'waiting', heading: 'Waiting on you', rows: [row('a', 'A')] },
+    { key: 'running', heading: 'Running', rows: [row('b', 'B'), row('c', 'C')] },
+    { key: 'inactive', heading: 'Inactive', rows: [row('d', 'D', 'archived')] },
+  ];
+  const s = await boot({ view: view([card({ groups }), card({ id: 'c2', groups: [] })]) });
+  assert.deepEqual(qa(s, '[data-card="c1"] .group-head').map((h) => h.textContent), ['Waiting on you (1)', 'Running (2)', 'Inactive (1)']);
+  assert.equal(qa(s, '[data-card="c2"] .group-head').length, 0);
+});
+
+test('clicking a session row calls bridge.openSession with its session id, for live and inactive rows', async () => {
+  const opened = [];
+  const groups = [{ key: 'running', heading: 'Running', rows: [row('live1', 'L')] }, { key: 'inactive', heading: 'Inactive', rows: [row('gone1', 'G', 'archived')] }];
+  const s = await boot({ bridge: { openSession: async (sid) => { opened.push(sid); return { ok: true, live: true }; } }, view: view([card({ groups })]) });
+  q(s, '[data-session-row="live1"]').click();
+  q(s, '[data-session-row="gone1"]').click();
+  await flush();
+  assert.deepEqual(opened, ['live1', 'gone1']);
+  assert.equal(q(s, '[data-session-row="live1"]').getAttribute('aria-label'), 'L — working');
+});
+
+test('a refusal shows its code under that row only, survives a poll tick, and a later success clears it', async () => {
+  let ok = false;
+  const groups = [{ key: 'inactive', heading: 'Inactive', rows: [row('x', 'X', 'not found'), row('y', 'Y', 'ended')] }];
+  const s = await boot({ bridge: { openSession: async () => (ok ? { ok: true } : { ok: false, code: 'SESSION_UNKNOWN' }) }, view: view([card({ groups })]) });
+  q(s, '[data-session-row="x"]').click();
+  await flush();
+  const refusals = () => qa(s, '[data-refusal]');
+  assert.equal(refusals().length, 1);
+  assert.match(refusals()[0].textContent, /SESSION_UNKNOWN/);
+  assert.ok(refusals()[0].closest('li').querySelector('[data-session-row="x"]'), 'under the refused row');
+  await s.tick();
+  assert.equal(refusals().length, 1, 'survives a poll re-render');
+  ok = true;
+  q(s, '[data-session-row="x"]').click();
+  await flush();
+  assert.equal(refusals().length, 0);
+});
+
+test('a thrown openSession reads as a refusal rather than breaking the page', async () => {
+  const s = await boot({ bridge: { openSession: async () => { throw new Error('gone'); } }, view: view([card({ groups: [{ key: 'running', heading: 'Running', rows: [row('x', 'X')] }] })]) });
+  q(s, '[data-session-row="x"]').click();
+  await flush();
+  assert.match(q(s, '[data-refusal]').textContent, /refused/);
+});
+
+test('standalone (no bridge): rows are not buttons and clicking calls nothing', async () => {
+  const s = await boot({ view: view([card({ groups: [{ key: 'running', heading: 'Running', rows: [row('x', 'X')] }] })]) });
+  const r = q(s, '[data-session-row="x"]');
+  assert.notEqual(r.tagName, 'BUTTON');
+  r.click();
+  await flush();
+  assert.equal(qa(s, '[data-refusal]').length, 0);
+  assert.equal(s.sent.length, 0);
+  assert.ok(q(s, '[data-detach="x"]'), 'detach still works standalone');
+});
+
+test('a ticked todo renders checked and stays listed; ticking sends done:true as JSON', async () => {
+  const c = card({ todos: [{ id: 't1', text: 'one', done: true }, { id: 't2', text: 'two', done: false }] });
+  const s = await boot({ view: view([c]) });
+  const items = qa(s, '.todo');
+  assert.equal(items.length, 2);
+  assert.equal(items[0].getAttribute('data-done'), 'true');
+  assert.equal(items[0].querySelector('input').checked, true);
+  const box = items[1].querySelector('input');
+  box.checked = true;
+  box.dispatchEvent(new s.win.Event('change'));
+  await flush();
+  assert.deepEqual(s.sent, [{ method: 'PATCH', path: 'api/cards/c1/todos/t2', body: { done: true } }]);
+});
+
+test('the picker lists the given entries, disables those already attached, and attaching posts the session id', async () => {
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('have', 'Have'), row('new', 'New')] }] };
+  const s = await boot({ view: view([card({ attached: [{ sessionId: 'have', label: 'Have' }] })]), picker: pk });
+  q(s, '[data-attach]').click();
+  await flush();
+  assert.equal(q(s, '[data-pick="have"]').hasAttribute('disabled'), true);
+  assert.match(q(s, '[data-picker]').textContent, /attached/);
+  assert.equal(q(s, '[data-pick="new"]').hasAttribute('disabled'), false);
+  q(s, '[data-pick="new"]').click();
+  await flush();
+  assert.deepEqual(s.sent, [{ method: 'POST', path: 'api/cards/c1/sessions', body: { sessionId: 'new' } }]);
+  assert.equal(q(s, '[data-picker]'), null, 'closed after attaching');
+});
+
+test('the picker closes on Close; with cc down it says so instead of listing', async () => {
+  const s = await boot({ view: view([card()]), picker: { cc: { ok: false, error: 'down' }, groups: [] } });
+  q(s, '[data-attach]').click();
+  await flush();
+  assert.match(q(s, '[data-picker]').textContent, /cc unreachable: down/);
+  q(s, '[data-close-picker]').click();
+  assert.equal(q(s, '[data-picker]'), null);
+});
+
+test('mutations send JSON bodies: create card, edit, add todo, delete card, detach all use api/ relative paths', async () => {
+  const c = card({ attached: [{ sessionId: 's', label: 'S' }], groups: [{ key: 'running', heading: 'Running', rows: [row('s', 'S')] }] });
+  const s = await boot({ view: view([c]) });
+  const submit = (form, values) => {
+    for (const [k, v] of Object.entries(values)) form.querySelector(`[name=${k}]`).value = v;
+    form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  };
+  q(s, '[data-new]').click();
+  submit(q(s, '[data-new-card]'), { title: 'T', description: 'D' });
+  await flush();
+  submit(q(s, '[data-add-todo]'), { text: 'x' });
+  await flush();
+  q(s, '[data-edit="c1"]').click();
+  submit(q(s, '[data-edit-card]'), { title: 'T2', description: '' });
+  await flush();
+  q(s, '[data-detach="s"]').click();
+  await flush();
+  q(s, '[data-delete="c1"]').click();
+  q(s, '[data-confirm-yes]').click();
+  await flush();
+  assert.deepEqual(s.sent, [
+    { method: 'POST', path: 'api/cards', body: { title: 'T', description: 'D' } },
+    { method: 'POST', path: 'api/cards/c1/todos', body: { text: 'x' } },
+    { method: 'PATCH', path: 'api/cards/c1', body: { title: 'T2', description: '' } },
+    { method: 'DELETE', path: 'api/cards/c1/sessions/s', body: {} },
+    { method: 'DELETE', path: 'api/cards/c1', body: {} },
+  ]);
+});
+
+test('a refused mutation shows the server error in the banner and keeps the form open', async () => {
+  const s = await boot({ view: view([card()]), send: async () => ({ ok: false, status: 400, body: { error: 'title must not be empty', code: 'INVALID_ARGUMENT' } }) });
+  q(s, '[data-new]').click();
+  const form = q(s, '[data-new-card]');
+  form.querySelector('[name=title]').value = ' ';
+  form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.match(q(s, '.banner').textContent, /title must not be empty/);
+  assert.ok(q(s, '[data-new-card]'));
+});
+
+test('while focus is in a form a changed card list is deferred; session sections still update; the card list catches up when the form closes', async () => {
+  const s = await boot({ view: view([card({ title: 'Old' })]) });
+  q(s, '[data-edit="c1"]').click();
+  const input = q(s, '[data-edit-card] input');
+  input.value = 'typing';
+  input.focus();
+  s.state.view = view([card({ title: 'Changed elsewhere', groups: [{ key: 'running', heading: 'Running', rows: [row('n', 'N')] }] })]);
+  await s.tick();
+  assert.equal(q(s, '[data-edit-card] input').value, 'typing', 'the form was not rebuilt under the user');
+  assert.ok(q(s, '[data-session-row="n"]'), 'session sections still refresh');
+  q(s, '[data-cancel]').click();
+  assert.equal(q(s, 'h2').textContent, 'Changed elsewhere');
+});
+
+test('with cc unavailable the banner says so and attached sessions render as a plain list', async () => {
+  const c = card({ groups: null, attached: [{ sessionId: 's', label: 'Kept' }] });
+  const s = await boot({ view: view([c], { ok: false, error: 'boom' }) });
+  assert.match(q(s, '.banner').textContent, /cc unreachable: boom/);
+  assert.equal(q(s, '[data-plain-sessions] .label').textContent, 'Kept');
+  assert.equal(qa(s, '.group-head').length, 0);
+});
+
+test('polling picks up a new view on each scheduled tick', async () => {
+  const s = await boot({ view: view([card({ title: 'First' })]) });
+  s.state.view = view([card({ title: 'Second' })]);
+  await s.tick();
+  assert.equal(q(s, 'h2').textContent, 'Second');
+});
