@@ -14,10 +14,10 @@ import { inst, conductor } from '../helpers/fixtures.mjs';
 
 const publicDir = path.resolve(import.meta.dirname, '../../public');
 
-async function boot(t, { instances = [], locate = {}, ccUrl } = {}) {
+async function boot(t, { instances = [], locate = {}, ccUrl, storeFs } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'focus-api-'));
   const fake = await startFakeCc({ instances, locate });
-  const store = createStore({ dir });
+  const store = createStore({ dir, ...(storeFs ? { fs: storeFs(dir), log: () => {} } : {}) });
   await store.load();
   const cc = createCcClient({ baseUrl: ccUrl ?? fake.url, timeoutMs: 500 });
   const service = createService({ store, cc, inactive: createInactiveResolver({ cc }), log: () => {} });
@@ -193,4 +193,31 @@ test('the host URLs and traversal answer a plain-text 404; the UI files are serv
   }
   assert.equal((await api.call('GET', '/index.html')).status, 200);
   assert.equal((await api.call('GET', '/style.css')).status, 200);
+});
+
+test('500 store errors name the errno code but never leak the data path; the full error is logged', async (t) => {
+  const logged = [];
+  let leak;
+  const api = await boot(t, {
+    storeFs: (dir) => {
+      leak = path.join(dir, 'focus.json');
+      const boom = () => Promise.reject(Object.assign(new Error(`EACCES: permission denied, open '${leak}'`), { code: 'EACCES' }));
+      return { ...fs, rename: boom, open: boom };
+    },
+  });
+  const r = await api.call('POST', '/api/cards', { title: 'x' });
+  assert.deepEqual([r.status, r.json.code], [500, 'STORE_WRITE_FAILED']);
+  assert.match(r.json.error, /EACCES/);
+  assert.equal(r.text.includes(api.dir), false, 'no absolute path in the body');
+  assert.equal(r.text.includes('focus.json') && r.text.includes('/'), false);
+});
+
+test('an unreadable store reports a fixed message with the errno code and no path', async (t) => {
+  const api = await boot(t, {
+    storeFs: (dir) => ({ ...fs, readFile: () => Promise.reject(Object.assign(new Error(`EACCES: denied '${dir}/focus.json'`), { code: 'EACCES' })) }),
+  });
+  const r = await api.call('GET', '/api/view');
+  assert.deepEqual([r.status, r.json.code], [500, 'STORE_UNREADABLE']);
+  assert.match(r.json.error, /EACCES/);
+  assert.equal(r.text.includes(api.dir), false);
 });

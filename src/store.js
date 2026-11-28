@@ -6,7 +6,9 @@ import { FocusError, emptyDoc } from './model.js';
 
 const FILE = 'focus.json';
 
-export function createStore({ dir, fs = nodeFs, newId = randomUUID }) {
+const errno = (err) => err?.code ?? 'UNKNOWN';
+
+export function createStore({ dir, fs = nodeFs, newId = randomUUID, log = console.error }) {
   const file = path.join(dir, FILE);
   let doc = null;
   let unreadable = null;
@@ -18,12 +20,14 @@ export function createStore({ dir, fs = nodeFs, newId = randomUUID }) {
       raw = await fs.readFile(file, 'utf8');
     } catch (err) {
       if (err.code === 'ENOENT') { doc = emptyDoc(); return; }
-      unreadable = new FocusError('STORE_UNREADABLE', 500, `cannot read ${FILE}: ${err.message}`);
+      log(`[code-focus] cannot read ${file}:`, err);
+      unreadable = new FocusError('STORE_UNREADABLE', 500, `cannot read ${FILE} (${errno(err)})`);
       return;
     }
     let parsed;
     try { parsed = JSON.parse(raw); } catch (err) {
-      unreadable = new FocusError('STORE_UNREADABLE', 500, `${FILE} is not valid JSON: ${err.message}`);
+      log(`[code-focus] ${file} is not valid JSON:`, err);
+      unreadable = new FocusError('STORE_UNREADABLE', 500, `${FILE} is not valid JSON`);
       return;
     }
     if (parsed?.version !== 1) {
@@ -54,7 +58,8 @@ export function createStore({ dir, fs = nodeFs, newId = randomUUID }) {
       await fs.rename(tmp, file);
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {});
-      throw new FocusError('STORE_WRITE_FAILED', 500, `cannot write ${FILE}: ${err.message}`);
+      log(`[code-focus] cannot write ${file}:`, err);
+      throw new FocusError('STORE_WRITE_FAILED', 500, `cannot write ${FILE} (${errno(err)})`);
     }
   }
 
