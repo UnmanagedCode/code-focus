@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createStore } from '../../src/store.js';
+import { createCcClient } from '../../src/ccClient.js';
+import { createInactiveResolver } from '../../src/inactive.js';
+import { createService } from '../../src/service.js';
+import { createApp, CSP, BODY_MAX } from '../../src/http/app.js';
+import { startFakeCc } from '../helpers/fakeCc.mjs';
+import { inst, conductor } from '../helpers/fixtures.mjs';
+
+const publicDir = path.resolve(import.meta.dirname, '../../public');
+
+async function boot(t, { instances = [], locate = {}, ccUrl } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'focus-api-'));
+  const fake = await startFakeCc({ instances, locate });
+  const store = createStore({ dir });
+  await store.load();
+  const cc = createCcClient({ baseUrl: ccUrl ?? fake.url, timeoutMs: 500 });
+  const service = createService({ store, cc, inactive: createInactiveResolver({ cc }), log: () => {} });
+  const server = http.createServer(createApp({ service, publicDir }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await fake.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const call = async (method, p, body, headers = { 'Content-Type': 'application/json' }) => {
+    const res = await fetch(base + p, { method, headers, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* not json */ }
+    return { status: res.status, headers: res.headers, text, json };
+  };
+  return { call, fake, dir, store, base };
+}
+
+const newCard = async (api, title = 'Card') => (await api.call('POST', '/api/cards', { title })).json;
+
+test('every route returns its documented status and shape', async (t) => {
+  const api = await boot(t, { instances: [inst({ sessionId: 'live1', status: 'turn' })] });
+  assert.deepEqual((await api.call('GET', '/api/health')).json, { ok: true });
+  const created = await api.call('POST', '/api/cards', { title: ' Goal ', description: 'why' });
+  assert.equal(created.status, 201);
+  const id = created.json.id;
+  assert.deepEqual([created.json.title, created.json.description], ['Goal', 'why']);
+  assert.equal((await api.call('PATCH', `/api/cards/${id}`, { title: 'Goal2' })).json.title, 'Goal2');
+  const todo = await api.call('POST', `/api/cards/${id}/todos`, { text: 'do' });
+  assert.equal(todo.status, 201);
+  const ticked = await api.call('PATCH', `/api/cards/${id}/todos/${todo.json.id}`, { done: true });
+  assert.deepEqual([ticked.status, ticked.json.done], [200, true]);
+  const att = await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'live1' });
+  assert.equal(att.status, 201);
+  assert.equal((await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'live1' })).status, 200, 'existing attachment → 200');
+  const view = (await api.call('GET', '/api/view')).json;
+  assert.deepEqual(view.cc, { ok: true });
+  assert.equal(view.cards[0].todos[0].done, true, 'a ticked todo stays in the view');
+  assert.equal(view.cards[0].groups[0].key, 'running');
+  assert.equal(view.cards[0].groups[0].rows[0].sessionId, 'live1');
+  const picker = (await api.call('GET', '/api/picker')).json;
+  assert.deepEqual([picker.cc.ok, picker.groups[0].rows[0].sessionId], [true, 'live1']);
+  assert.equal((await api.call('DELETE', `/api/cards/${id}/sessions/live1`, {})).status, 204);
+  assert.equal((await api.call('DELETE', `/api/cards/${id}/todos/${todo.json.id}`, {})).status, 204);
+  assert.equal((await api.call('DELETE', `/api/cards/${id}`, {})).status, 204);
+  assert.deepEqual((await api.call('GET', '/api/view')).json.cards, []);
+});
+
+test('a non-JSON POST, PATCH and DELETE is 415 and the store is unchanged', async (t) => {
+  const api = await boot(t);
+  const { id } = await newCard(api);
+  const before = JSON.stringify(api.store.snapshot());
+  for (const [method, p, body] of [['POST', '/api/cards', '{"title":"x"}'], ['PATCH', `/api/cards/${id}`, '{"title":"x"}'], ['DELETE', `/api/cards/${id}`, '{}']]) {
+    for (const headers of [{ 'Content-Type': 'text/plain' }, {}]) {
+      const r = await api.call(method, p, body, headers);
+      assert.equal(r.status, 415, `${method} ${JSON.stringify(headers)}`);
+      assert.equal(r.json.code, 'UNSUPPORTED_MEDIA_TYPE');
+    }
+  }
+  assert.equal(JSON.stringify(api.store.snapshot()), before);
+});
+
+test('an oversize body is 413 and malformed JSON is 400; neither changes the store', async (t) => {
+  const api = await boot(t);
+  const big = await api.call('POST', '/api/cards', JSON.stringify({ title: 'x'.repeat(BODY_MAX) }));
+  assert.deepEqual([big.status, big.json.code], [413, 'BODY_TOO_LARGE']);
+  const bad = await api.call('POST', '/api/cards', '{nope');
+  assert.deepEqual([bad.status, bad.json.code], [400, 'INVALID_ARGUMENT']);
+  assert.deepEqual(api.store.snapshot().cards, []);
+});
+
+test('error codes: unknown card/todo/attachment 404, validation 400, bad method 405, unknown api path 404', async (t) => {
+  const api = await boot(t);
+  const { id } = await newCard(api);
+  assert.equal((await api.call('PATCH', '/api/cards/zzz', { title: 'x' })).json.code, 'CARD_UNKNOWN');
+  assert.equal((await api.call('PATCH', `/api/cards/${id}/todos/zzz`, { done: true })).json.code, 'TODO_UNKNOWN');
+  assert.equal((await api.call('DELETE', `/api/cards/${id}/sessions/zzz`, {})).json.code, 'SESSION_NOT_ATTACHED');
+  assert.deepEqual((await api.call('POST', '/api/cards', { title: '' })).json.code, 'INVALID_ARGUMENT');
+  assert.equal((await api.call('PATCH', `/api/cards/${id}`, { bogus: 1 })).status, 400);
+  assert.equal((await api.call('PUT', '/api/cards', {})).status, 405);
+  const nf = await api.call('GET', '/api/nope');
+  assert.deepEqual([nf.status, nf.json.code], [404, 'NOT_FOUND']);
+});
+
+test('attaching a conducted worker or a dead session is 409 NOT_IN_TOP_PANE; an unknown card is 404 before cc is asked', async (t) => {
+  const api = await boot(t, { instances: [inst({ sessionId: 'worker', conducted: true }), inst({ sessionId: 'dead', status: 'exited' })] });
+  const { id } = await newCard(api);
+  for (const sessionId of ['worker', 'dead', 'never-heard-of']) {
+    const r = await api.call('POST', `/api/cards/${id}/sessions`, { sessionId });
+    assert.deepEqual([r.status, r.json.code], [409, 'NOT_IN_TOP_PANE'], sessionId);
+  }
+  assert.equal((await api.call('POST', '/api/cards/nope/sessions', { sessionId: 'worker' })).json.code, 'CARD_UNKNOWN');
+  assert.deepEqual(api.store.snapshot().cards[0].sessions, []);
+});
+
+test('with cc down, attach is 503 CC_UNAVAILABLE and the view reports cc.ok:false, groups null, attachments intact', async (t) => {
+  const api = await boot(t, { instances: [conductor({ sessionId: 'c1' })] });
+  const { id } = await newCard(api);
+  await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'c1' });
+  await api.fake.close();
+  const attach = await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'c1' });
+  assert.deepEqual([attach.status, attach.json.code], [503, 'CC_UNAVAILABLE']);
+  const view = (await api.call('GET', '/api/view')).json;
+  assert.equal(view.cc.ok, false);
+  assert.match(view.cc.error, /unreachable/);
+  assert.equal(view.cards[0].groups, null);
+  assert.deepEqual(view.cards[0].attached.map((s) => s.sessionId), ['c1']);
+  const picker = (await api.call('GET', '/api/picker')).json;
+  assert.deepEqual([picker.cc.ok, picker.groups], [false, []]);
+});
+
+test('with CONDUCTOR_URL unset, the view works without status and attach is 503', async (t) => {
+  const api = await boot(t, { ccUrl: '' });
+  const { id } = await newCard(api);
+  assert.equal((await api.call('GET', '/api/view')).json.cc.ok, false);
+  assert.equal((await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'x' })).status, 503);
+});
+
+test('an attachment survives its session leaving /api/instances, then shows in Inactive with the stored label and the locate reason', async (t) => {
+  const api = await boot(t, { instances: [inst({ sessionId: 'a', displayLabel: 'Alpha' }), inst({ sessionId: 'b', displayLabel: 'Beta' })], locate: { a: { archived: true } } });
+  const { id } = await newCard(api);
+  for (const sessionId of ['a', 'b']) await api.call('POST', `/api/cards/${id}/sessions`, { sessionId });
+  api.fake.instances.length = 0;
+  const view = (await api.call('GET', '/api/view')).json;
+  const rows = view.cards[0].groups.find((g) => g.key === 'inactive').rows;
+  assert.deepEqual(rows.map((r) => [r.sessionId, r.label, r.reason]), [['a', 'Alpha', 'archived'], ['b', 'Beta', 'not found']]);
+  assert.deepEqual(api.store.snapshot().cards[0].sessions.map((s) => s.sessionId), ['a', 'b'], 'nothing was pruned');
+  await api.call('GET', '/api/view');
+  assert.equal(api.fake.count('/locate'), 2, 'the reasons are cached across views');
+});
+
+test('a live label change refreshes the stored label on every card that attaches the session', async (t) => {
+  const live = inst({ sessionId: 'a', displayLabel: 'Old' });
+  const api = await boot(t, { instances: [live] });
+  const c1 = (await newCard(api, 'one')).id;
+  const c2 = (await newCard(api, 'two')).id;
+  for (const id of [c1, c2]) await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'a' });
+  live.displayLabel = 'New';
+  const view = (await api.call('GET', '/api/view')).json;
+  assert.deepEqual(view.cards.map((c) => c.attached[0].label), ['New', 'New']);
+  assert.deepEqual(api.store.snapshot().cards.map((c) => c.sessions[0].label), ['New', 'New']);
+});
+
+test('the CSP, nosniff and no-store headers are on 200, 404, 405, 415 and 500 responses', async (t) => {
+  const api = await boot(t);
+  api.store.snapshot = () => { throw new Error('boom'); };
+  const results = [
+    await api.call('GET', '/'),
+    await api.call('GET', '/nope'),
+    await api.call('GET', '/api/nope'),
+    await api.call('POST', '/', '{}'),
+    await api.call('POST', '/api/cards', '{}', { 'Content-Type': 'text/plain' }),
+    await api.call('GET', '/api/view'),
+  ];
+  assert.deepEqual(results.map((r) => r.status), [200, 404, 404, 405, 415, 500]);
+  for (const r of results) {
+    assert.equal(r.headers.get('content-security-policy'), CSP);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+  }
+});
+
+test('the host URLs and traversal answer a plain-text 404; the UI files are served', async (t) => {
+  const api = await boot(t);
+  for (const p of ['/pluginBridge.js', '/pluginTheme.css', '/../package.json', '/%2e%2e/package.json', '/..%2fserver.js', '/src/config.js', '/index.html%00']) {
+    const r = await api.call('GET', p);
+    assert.equal(r.status, 404, p);
+    assert.match(r.headers.get('content-type'), /^text\/plain/);
+  }
+  assert.equal((await api.call('GET', '/index.html')).status, 200);
+  assert.equal((await api.call('GET', '/style.css')).status, 200);
+});

@@ -1,7 +1,11 @@
-// Thin wiring: config → HTTP server on loopback. Feature logic lives under src/.
+// Thin wiring: config → store → service → HTTP server on loopback. Feature logic lives under src/.
 import http from 'node:http';
 import path from 'node:path';
 import { resolveConfig } from './src/config.js';
+import { createStore } from './src/store.js';
+import { createCcClient } from './src/ccClient.js';
+import { createInactiveResolver } from './src/inactive.js';
+import { createService } from './src/service.js';
 import { createApp, baseHeaders } from './src/http/app.js';
 
 let config;
@@ -12,7 +16,13 @@ try {
   process.exit(1);
 }
 
-const app = createApp({ publicDir: path.resolve(import.meta.dirname, 'public') });
+const store = createStore({ dir: config.dataDir });
+await store.load();
+const cc = createCcClient({ baseUrl: config.conductorUrl });
+if (!cc.available) console.error('[code-focus] CONDUCTOR_URL is unset or invalid: session status is unavailable');
+const service = createService({ store, cc, inactive: createInactiveResolver({ cc }) });
+const app = createApp({ service, publicDir: path.resolve(import.meta.dirname, 'public') });
+
 const server = http.createServer((req, res) => {
   req.on('error', () => {});
   res.on('error', () => {});
