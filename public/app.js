@@ -14,6 +14,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   let error = null;
   let stopped = false;
   let deferred = false;
+  let pending = false;
   const refusals = new Map();
   let banner = null;
 
@@ -54,7 +55,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     renderSessions();
   }
 
-  async function refresh() {
+  async function refresh({ force = false } = {}) {
     const res = await api.getJson('api/view');
     if (stopped) return;
     if (!res.ok) {
@@ -69,8 +70,8 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
       if (picker && p.ok) picker = { ...picker, data: p.body };
     }
     const next = signature(view);
-    if (next !== sig) {
-      if (focusInForm()) { deferred = true; renderSessions(); renderBanner(); return; }
+    if (force || next !== sig) {
+      if (!force && focusInForm()) { deferred = true; renderSessions(); renderBanner(); return; }
       sig = next;
       renderAll();
       return;
@@ -80,18 +81,24 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     renderBanner();
   }
 
+  // At most one change in flight; its own refresh renders even while focus sits in the submitted form.
   async function mutate(method, path, body = {}) {
-    const res = await api.send(method, path, body);
-    if (!res.ok) {
-      error = res.body?.error ?? 'request failed';
-      renderBanner();
+    if (pending) return { ok: false, status: 0, body: null };
+    pending = true;
+    try {
+      const res = await api.send(method, path, body);
+      if (!res.ok) {
+        error = res.body?.error ?? 'request failed';
+        renderBanner();
+        return res;
+      }
+      error = null;
+      ui = NO_FORMS();
+      await refresh({ force: true });
       return res;
+    } finally {
+      pending = false;
     }
-    error = null;
-    ui = NO_FORMS();
-    sig = null;
-    await refresh();
-    return res;
   }
 
   const actions = {

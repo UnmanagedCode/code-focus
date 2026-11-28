@@ -33,7 +33,7 @@ Browser poll (`POLL_MS`) → `GET api/view` → `service.view()` → one `ccClie
 
 ## Freshness
 
-Polling, not push: each view request does one coalesced cc read, so lag is bounded by `POLL_MS` plus cc's own update. The frontend re-renders session sections and the open picker on every poll, but cards and todos only when their data signature changes, and defers that while focus is inside a form.
+Polling, not push: each view request does one coalesced cc read, so lag is bounded by `POLL_MS` plus cc's own update. The frontend re-renders session sections and the open picker on every poll, but cards and todos only when their data signature changes, and defers that while focus is inside a form. Only poll refreshes are deferred: `mutate` in `public/app.js` refreshes with `force`, so a change made on the page re-renders at once and closes open forms even though the submitting control still has focus. `mutate` also allows one request in flight; calls made meanwhile are dropped without sending.
 
 ## Security
 

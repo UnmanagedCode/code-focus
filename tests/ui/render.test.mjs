@@ -213,6 +213,51 @@ test('while focus is in a form a changed card list is deferred; session sections
   assert.equal(q(s, 'h2').textContent, 'Changed elsewhere');
 });
 
+test('a change submitted from a focused form renders at once and closes the form', async () => {
+  const s = await boot({
+    view: view([card()]),
+    send: async (method, path) => {
+      s.state.view = path.endsWith('/todos')
+        ? view([card({ todos: [{ id: 't1', text: 'Write it', done: false }] })])
+        : view([card({ title: 'Brand new' })]);
+      return { ok: true, status: 201, body: {} };
+    },
+  });
+  q(s, '[data-new]').click();
+  const title = q(s, '[data-new-card] [name=title]');
+  title.value = 'Brand new';
+  title.focus();
+  q(s, '[data-new-card]').dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(q(s, 'h2').textContent, 'Brand new');
+  assert.equal(q(s, '[data-new-card]'), null, 'the form closed');
+
+  const text = q(s, '[data-add-todo] [name=text]');
+  text.value = 'Write it';
+  text.focus();
+  q(s, '[data-add-todo]').dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(qa(s, '.todo').length, 1);
+});
+
+test('a second submit while a change is in flight sends nothing', async () => {
+  let release;
+  const s = await boot({
+    view: view([]),
+    send: () => new Promise((r) => { release = () => { s.state.view = view([card({ title: 'Once' })]); r({ ok: true, status: 201, body: {} }); }; }),
+  });
+  q(s, '[data-new]').click();
+  const form = q(s, '[data-new-card]');
+  form.querySelector('[name=title]').value = 'Once';
+  form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  form.dispatchEvent(new s.win.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(s.sent.length, 1);
+  release();
+  await flush();
+  assert.equal(qa(s, 'h2').length, 1);
+});
+
 test('with cc unavailable the banner says so and attached sessions render as a plain list', async () => {
   const c = card({ groups: null, attached: [{ sessionId: 's', label: 'Kept' }] });
   const s = await boot({ view: view([c], { ok: false, error: 'boom' }) });

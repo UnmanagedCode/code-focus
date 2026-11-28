@@ -145,6 +145,26 @@ try {
     await page.screenshot({ path: path.join(shots, '05-standalone.png'), fullPage: true });
   }, { viewport: { width: 900, height: 1100 } });
 
+  // A change made on the page renders at once even though focus stays in the submitted form; a double click makes one card.
+  await withPage(async (page) => {
+    watch(page);
+    const count = async () => (await (await fetch(`${srv.url}/api/view`)).json()).cards.length;
+    const before = await count();
+    await page.goto(srv.url);
+    await page.waitForSelector('[data-card] [data-group]');
+    await page.click('[data-new]');
+    await page.fill('[data-new-card] [name=title]', 'Created from the UI');
+    await page.dblclick('[data-new-card] button[type=submit]');
+    await page.waitForSelector('h2:text("Created from the UI")', { timeout: 2000 });
+    assert.equal(await page.locator('[data-new-card]').count(), 0, 'the form closed');
+    assert.equal(await count(), before + 1, 'one card was created');
+    const added = page.locator('[data-card]', { has: page.locator('h2:text("Created from the UI")' ) });
+    await added.locator('[data-add-todo] [name=text]').fill('First todo');
+    await added.locator('[data-add-todo] [name=text]').press('Enter');
+    await page.waitForSelector('.todo:has-text("First todo")', { timeout: 2000 });
+    await page.screenshot({ path: path.join(shots, '08-created-from-ui.png'), fullPage: true });
+  }, { viewport: { width: 900, height: 1100 } });
+
   assert.deepEqual(errors, [], `unexpected page errors:\n${errors.join('\n')}`);
   console.log('harness: golden path passed');
 } finally {
