@@ -397,8 +397,8 @@ test('a change landing elsewhere puts focus and the caret back in the field the 
   q(s, '[data-card="A"] .todo input[type=checkbox]').click();
   await flush();
   const now = q(s, '[data-edit-card="B"] input');
-  assert.notEqual(now, input, 'the form was rebuilt');
-  assert.equal(s.win.document.activeElement, now);
+  assert.ok(now !== input, 'the form was rebuilt');
+  assert.ok(s.win.document.activeElement === now, 'focus restored');
   assert.deepEqual([now.selectionStart, now.selectionEnd], [2, 4]);
 });
 
@@ -412,7 +412,7 @@ test('a change landing while the frame\'s document has no focus keeps the draft 
   q(s, '[data-card="A"] .todo input[type=checkbox]').click();
   await flush();
   assert.equal(q(s, '[data-edit-card="B"] input').value, 'kept');
-  assert.notEqual(s.win.document.activeElement, q(s, '[data-edit-card="B"] input'), 'focus was not pulled back');
+  assert.ok(s.win.document.activeElement !== q(s, '[data-edit-card="B"] input'), 'focus was not pulled back');
 });
 
 test('a card edit landing leaves a different card\'s edit form, opened while it was being written, open with its draft', async () => {
