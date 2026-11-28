@@ -80,7 +80,7 @@ body {
   font: 14px/1.45 system-ui, sans-serif;
 }
 h1 { font-size: 1.4rem; margin: 0 0 0.75rem; }
-h2 { font-size: 1.1rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
 button, input, textarea { font: inherit; color: inherit; }
 button {
   background: var(--secondary); color: var(--secondary-foreground);
@@ -106,7 +106,7 @@ form input[name='text'] { flex: 1 1 12rem; }
 }
 .card-head { display: flex; flex-direction: column; gap: 0.3rem; }
 .card-actions { display: flex; gap: 0.4rem; align-items: center; }
-.description { margin: 0; white-space: pre-wrap; color: var(--muted-foreground); }
+.description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted-foreground); }
 .todos, .rows { list-style: none; margin: 0.5rem 0; padding: 0; }
 .todo { display: flex; gap: 0.5rem; align-items: center; padding: 0.15rem 0; }
 .todo-text { flex: 1; overflow-wrap: anywhere; }
@@ -124,12 +124,16 @@ form input[name='text'] { flex: 1 1 12rem; }
 }
 button.row-main:hover { background: var(--accent); }
 div.row-main { cursor: default; }
+.row-main .label { flex: 1 1 auto; min-width: 0; }
+.row-main .muted { flex: 0 0 auto; }
+.label { overflow-wrap: anywhere; }
 .label.unread { font-weight: 700; }
 .muted { color: var(--muted-foreground); font-size: 0.85em; }
 .detach { background: transparent; border-color: transparent; color: var(--muted-foreground); }
 .refusal { margin: 0.1rem 0.5rem 0.3rem; color: var(--destructive); font-size: 0.85em; }
 .picker { margin-top: 0.6rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--popover); color: var(--popover-foreground); }
 .picker li { display: flex; gap: 0.5rem; align-items: center; margin: 0.15rem 0; }
-.picker li button { text-align: left; }
+.picker li { flex-wrap: wrap; min-width: 0; }
+.picker li button { text-align: left; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .row-head { display: flex; justify-content: space-between; align-items: center; }
 .tag { font-size: 0.75em; color: var(--muted-foreground); }

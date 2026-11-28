@@ -29,8 +29,12 @@ const F = {
   spare: inst({ sessionId: 'f-spare', displayLabel: 'Not attached yet', status: 'turn', lastResponseAt: 30 }),
   worker: inst({ sessionId: 'f-worker', displayLabel: 'A conducted worker', conducted: true, status: 'turn' }),
 };
+const LONG = 'Z'.repeat(1200);
+F.long = inst({ sessionId: 'f-long', displayLabel: `Attached ${LONG}`, status: 'turn', lastResponseAt: 20 });
+F.longSpare = inst({ sessionId: 'f-longspare', displayLabel: `Picker ${LONG}`, status: 'turn', lastResponseAt: 10 });
 const all = Object.values(F);
-const topPane = ['f-cond', 'f-ask', 'f-run', 'f-wake', 'f-job', 'f-unread', 'f-read', 'f-evil', 'f-spare', 'f-archived', 'f-gone', 'f-exited'];
+const topPane = [ // f-spare, f-long and f-longspare are handled separately
+  'f-cond', 'f-ask', 'f-run', 'f-wake', 'f-job', 'f-unread', 'f-read', 'f-evil', 'f-spare', 'f-archived', 'f-gone', 'f-exited'];
 
 const fake = await startFakeCc({ instances: all.map((i) => ({ ...i, status: i.sessionId === 'f-exited' ? 'turn' : i.status })), locate: { 'f-archived': { archived: true } } });
 const srv = await bootServer({
@@ -45,6 +49,10 @@ const watch = (page) => {
   page.on('console', (m) => { if (m.type() === 'error' && !hostUrl.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
 };
+async function noOverflow(page, where) {
+  const { scroll, inner } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+  assert.ok(scroll <= inner, `${where}: page is ${scroll}px wide in a ${inner}px viewport`);
+}
 const post = async (p, body, method = 'POST') => {
   const r = await fetch(`${srv.url}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.ok(r.ok, `${method} ${p} → ${r.status}`);
@@ -56,7 +64,10 @@ try {
     const todo = await post(`/api/cards/${card.id}/todos`, { text });
     if (text.startsWith('Review')) await post(`/api/cards/${card.id}/todos/${todo.id}`, { done: true }, 'PATCH');
   }
-  for (const sid of topPane.filter((s) => s !== 'f-spare')) await post(`/api/cards/${card.id}/sessions`, { sessionId: sid });
+  for (const sid of topPane.filter((s) => s !== 'f-spare' && s !== 'f-long')) await post(`/api/cards/${card.id}/sessions`, { sessionId: sid });
+  const long = await post('/api/cards', { title: `T${LONG.slice(0, 190)}`, description: `Description ${LONG}` });
+  await post(`/api/cards/${long.id}/todos`, { text: `T${LONG.slice(0, 480)}` });
+  await post(`/api/cards/${long.id}/sessions`, { sessionId: 'f-long' });
   // Two sessions leave cc's list (one archived, one unknown); another ends.
   fake.instances = fake.instances.filter((i) => !['f-archived', 'f-gone'].includes(i.sessionId));
   fake.instances.find((i) => i.sessionId === 'f-exited').status = 'exited';
@@ -71,11 +82,12 @@ try {
     await page.addInitScript(stub);
     await page.goto(srv.url);
     await page.waitForSelector('[data-card] [data-group]');
-    const heads = await page.$$eval('[data-card] > [data-sessions] > section > h3', (n) => n.map((x) => x.textContent));
+    const heads = await page.$$eval(`[data-card="${card.id}"] > [data-sessions] > section > h3`, (n) => n.map((x) => x.textContent));
     assert.deepEqual(heads, ['Waiting on you (2)', 'Running (4)', 'Finished (2)', 'Inactive (3)']);
-    assert.equal(await page.locator('[data-session-row]').count(), 11);
+    assert.equal(await page.locator(`[data-card="${card.id}"] [data-session-row]`).count(), 11);
     assert.equal(await page.textContent(`[data-session-row="f-evil"] .label`), EVIL[0], 'the hostile label is literal text');
     assert.equal(await page.locator('[data-card] img').count(), 0);
+    await noOverflow(page, 'wide');
     assert.match(await page.textContent('[data-session-row="f-cond"]'), /plan approval/);
     assert.match(await page.textContent('[data-session-row="f-ask"]'), /asked in text/);
     assert.match(await page.textContent('[data-session-row="f-wake"]'), /on a worker/);
@@ -102,11 +114,26 @@ try {
     await page.click('[data-attach]');
     await page.waitForSelector('[data-pick]');
     const picked = await page.$$eval('[data-pick]', (n) => n.map((x) => x.getAttribute('data-pick')).sort());
-    assert.deepEqual(picked, ['f-ask', 'f-cond', 'f-evil', 'f-job', 'f-read', 'f-run', 'f-spare', 'f-unread', 'f-wake'].sort(), 'the picker is exactly the live top-pane set (no worker, no ended session)');
+    assert.deepEqual(picked, ['f-ask', 'f-cond', 'f-evil', 'f-job', 'f-long', 'f-longspare', 'f-read', 'f-run', 'f-spare', 'f-unread', 'f-wake'].sort(), 'the picker is exactly the live top-pane set (no worker, no ended session)');
     assert.equal(await page.locator('[data-pick="f-spare"]:not([disabled])').count(), 1);
     assert.equal(await page.locator('[data-pick="f-run"][disabled]').count(), 1);
+    await noOverflow(page, 'wide with picker');
     await page.screenshot({ path: path.join(shots, '04-picker.png'), fullPage: true });
   }, { viewport: { width: 900, height: 1100 } });
+
+  // Narrow: long unbroken text must wrap, never widen the page.
+  await withPage(async (page) => {
+    watch(page);
+    await page.addInitScript(stub);
+    await page.goto(srv.url);
+    await page.waitForSelector('[data-card] [data-group]');
+    await noOverflow(page, 'narrow');
+    await page.screenshot({ path: path.join(shots, '06-narrow.png'), fullPage: true });
+    await page.click('[data-attach]');
+    await page.waitForSelector('[data-pick]');
+    await noOverflow(page, 'narrow with picker');
+    await page.screenshot({ path: path.join(shots, '07-narrow-picker.png'), fullPage: true });
+  }, { viewport: { width: 380, height: 900 } });
 
   // Standalone: no bridge stub, rows are display-only.
   await withPage(async (page) => {
@@ -114,7 +141,7 @@ try {
     await page.goto(srv.url);
     await page.waitForSelector('[data-card] [data-group]');
     assert.equal(await page.locator('button[data-session-row]').count(), 0);
-    assert.equal(await page.locator('div[data-session-row]').count(), 11);
+    assert.equal(await page.locator('div[data-session-row]').count(), 12);
     await page.screenshot({ path: path.join(shots, '05-standalone.png'), fullPage: true });
   }, { viewport: { width: 900, height: 1100 } });
 

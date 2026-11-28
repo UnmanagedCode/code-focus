@@ -61,4 +61,4 @@ Helpers: `tests/helpers/fakeCc.mjs` (a fake cc with mutable instances and locate
 
 ## Visual harness
 
-`npm run harness` (`harness/playwright/golden-path.mjs`) boots the server with a sandboxed data dir against the fake cc, seeds a card over the API, stubs `window.ccBridge`, asserts the groups, picker set, open/refusal behaviour and inert hostile text, and writes screenshots (light, dark, refusal, picker, standalone) to the gitignored `harness/playwright/screenshots/`. It needs `CC_PROJECTS_ROOT` to find the shared code-playwright harness.
+`npm run harness` (`harness/playwright/golden-path.mjs`) boots the server with a sandboxed data dir against the fake cc, seeds a card over the API, stubs `window.ccBridge`, asserts the groups, picker set, open/refusal behaviour and inert hostile text, and asserts the page never scrolls horizontally at narrow and normal widths with very long unbroken text, and writes screenshots (light, dark, refusal, picker, standalone, narrow, narrow picker) to the gitignored `harness/playwright/screenshots/`. It needs `CC_PROJECTS_ROOT` to find the shared code-playwright harness.
