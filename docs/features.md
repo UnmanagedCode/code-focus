@@ -1,27 +1,39 @@
 # Features
 
+## Page header
+
+- A sticky bar: the title (visually hidden when embedded, where cc's own header names the plugin), a summary line, a card filter and **New card**.
+- Summary: `N cards`, then `· M waiting on you` (distinct sessions in any card's Waiting on you group), then `· showing K` while a filter is active.
+- **Filter cards**: case-insensitive substring over each card's title, description, todo text and attached session labels. Esc clears it. With no match, the list says so and offers **Clear filter**. An open New card form is never hidden.
+- The banner sits under the bar, so it stays in view at any scroll position. Tone `error` for backend or change failures (e.g. `Code Focus backend unreachable`, a refused change's message); tone `warning` for `cc unreachable: <error>`.
+
 ## Cards
 
 - A card has a title (required, trimmed, at most `TITLE_MAX` characters), a description (verbatim, at most `DESCRIPTION_MAX`) and a todo list (`src/model.js`).
-- Header: **New card** opens an inline form (title, description). A banner line shows backend or cc errors, e.g. `cc unreachable: <error>`.
-- Per card: Edit (inline form), Delete (inline `Delete card? Yes / No`).
+- **New card** (header, or the empty state's button) opens a form at the top of the list: Title, Description, Cancel, **Create**. The header button is disabled while it is open.
+- Per card: Edit (pencil) opens the same form in place of the head and description, with **Save**. Delete (trash) asks inline `Delete card?` with a destructive **Delete** and Cancel.
+- **Collapse**: the title is a button that folds the card to its head. A folded head still shows the badges: `n waiting` (rows in Waiting on you; hidden at 0) and todo progress `done/total` (hidden without todos). A card with anyone waiting gets a warning-tinted border. Editing a folded card unfolds it.
+- Collapse state, group folds and the filter live in page memory only: they reset on reload.
 - Cards are listed in creation order; there is no reordering or archive.
+- Page states: `Loading focus cards…` before the first view; an error message if the first view fails; an empty state explaining cards with a **New card** button.
 
 ## Todos
 
-- Checkbox, text, Edit (inline) and Delete per item; an add form follows the list. Text is at most `TODO_MAX` characters.
-- A ticked todo stays in the list, struck through.
+- Checkbox and text per item; clicking the text ticks it. A ticked todo stays in the list, struck through. Text is at most `TODO_MAX` characters.
+- Edit (pencil) and Delete (trash) appear on row hover or keyboard focus, and always on touch screens. Edit opens an inline form with Save and Cancel.
+- The add field (`Add a todo`) is below the list; its **Add** button shows once something is typed. After adding, focus stays in the cleared field, so several todos can be entered in a row.
 
 ## Attached sessions
 
-- **Attach session** opens the picker: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, one button per session. Sessions already attached to this card are disabled and tagged `attached`. The picker closes after an attach or on Close.
+- The Sessions head carries **Attach**, which opens the picker right below it: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, with a **Filter sessions** field (label and reason, case-insensitive) that takes focus on open. Sessions already on this card are disabled and marked `Attached`. The picker closes after an attach, on Close, or on Esc; focus returns to Attach.
 - Offered: live conductors and hand-spawned sessions that have a session id. Not offered: conducted workers, section leads, exited or crashed sessions.
-- A session can be attached to several cards; Detach (×) removes it from one card only.
+- A session can be attached to several cards; Detach (×, revealed on row hover or focus) removes it from one card only.
 - Attachments are never pruned automatically.
+- With no attachments the section says `No sessions attached.`
 
 ### Groups
 
-Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count.
+Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits). A group heading folds and unfolds its group, per card.
 
 | Group | Members | Row reason |
 |---|---|---|
@@ -40,15 +52,47 @@ Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each
 - Embedded in cc, a row is a button: click calls `window.ccBridge.openSession(sessionId)`. Live and ended sessions open.
 - If the result is `ok:false` (or the call throws) the row shows `Couldn't open this session: <code>` (`refused` when no code). The message survives refreshes and clears on the next successful open or on Detach.
 - Standalone (no `ccBridge`), rows are plain text and clicking does nothing; Detach still works.
-- A row's tooltip and accessible name are `<label> — <reason>`.
+- A row is one line: status dot, label and reason, each truncated; the tooltip and accessible name carry the full `<label> — <reason>`. Inactive rows are dimmed.
+
+### Status dot
+
+Each row's dot follows cc's sidebar `Dot` (from the row's `dot` field, see [protocol](protocol.md)):
+
+| Dot | Meaning |
+|---|---|
+| green, pulsing | running (a turn in progress) |
+| blue | idle, waiting on a worker or a job |
+| amber | asking you something; an amber ring marks "needs you" (over a running green when mid-turn) |
+| blue ring | unread turn end (Finished) |
+| grey | idle |
+| hollow red | exited |
+| solid red | crashed |
+| hollow grey | gone from cc (offline) |
+
+With cc unavailable the plain list has no dots.
 
 ### cc unavailable
 
-When `CONDUCTOR_URL` is unset or cc is unreachable, the banner says so, attachments render as one plain list without groups, and attaching is refused.
+When `CONDUCTOR_URL` is unset or cc is unreachable, the banner says so (warning tone), attachments render as one plain list without groups, Attach is disabled (`cc is unreachable`), and the server refuses attaching.
+
+## Keyboard
+
+| Where | Key | Effect |
+|---|---|---|
+| any card or todo form, the delete confirm | Esc | cancel; focus returns to the control that opened it |
+| card form (title or description) | Ctrl/⌘+Enter | submit |
+| todo add/edit field, card title field | Enter | submit |
+| picker | Esc | close; focus returns to Attach |
+| header filter | Esc | clear the filter |
+| card title | Enter/Space | collapse/expand |
+| group heading | Enter/Space | fold/unfold the group |
+| anywhere | Tab | row actions are revealed on focus |
+
+Focus follows the work: Edit focuses the title field, Delete the confirm's Cancel, adding a todo keeps focus in the add field, ticking keeps it on the checkbox, Detach moves it to Attach, a new card's title button gets it after Create. A poll never moves focus, and focus is only moved while the page's document has focus.
 
 ## Freshness
 
-The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form. That wait applies to background polls only: a change you make re-renders at once and closes or clears the form you submitted (and any form with the same identity, such as the same card's edit form reopened meanwhile), even if the refresh fails; every other open form keeps what you typed and, when the page has focus, your cursor. Only one change is sent at a time; clicks while one is in flight are ignored.
+The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form. That wait applies to background polls only: a change you make re-renders at once and closes or clears the form you submitted (and any form with the same identity, such as the same card's edit form reopened meanwhile), even if the refresh fails; every other open form keeps what you typed and, when the page has focus, your cursor. Only one change is sent at a time; clicks while one is in flight are ignored, and submit buttons look busy meanwhile. A focused session row, Detach, Attach, group heading or picker filter keeps focus through every poll.
 
 ## Untrusted text
 

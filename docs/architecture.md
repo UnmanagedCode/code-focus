@@ -7,14 +7,14 @@
 | `server.js` | Wiring only: config → store → cc client → service → HTTP on `127.0.0.1:$PORT`. Exits non-zero without `CONDUCTOR_PLUGIN_DATA_DIR`. |
 | `src/config.js` | `resolveConfig(env)`: `dataDir`, `conductorUrl`, `port`. The only reader of `process.env`; never reads `PROJECTS_ROOT`. |
 | `src/ccMirror.js` | Ports of cc's top-pane derivations (see below). DOM-free. |
-| `src/groups.js` | `attachedGroups`, `pickerGroups`, `liveInstanceFor`, `GROUP_ORDER`, `HEADINGS`. |
+| `src/groups.js` | `attachedGroups`, `pickerGroups`, `liveInstanceFor`, `dotOf` (each row's `dot`, a port of cc's `derive.ts` `dotState`), `GROUP_ORDER`, `HEADINGS`. |
 | `src/ccClient.js` | `createCcClient`: `instances()` (coalesced) and `locate(sid)`, bounded by `CC_TIMEOUT_MS` and `CC_MAX_BYTES`. |
 | `src/inactive.js` | `createInactiveResolver`: `reason(sid)` cached per session for `LOCATE_TTL_MS`; `forget(sid)`. |
 | `src/model.js` | Pure document ops, validation, `FocusError`. |
 | `src/store.js` | `createStore`: load, snapshot, serialised `mutate`. |
 | `src/service.js` | Use cases: view, picker, card/todo ops, attach, detach. |
 | `src/http/app.js` | Routing, JSON guard, headers, static allowlist, error mapping. |
-| `public/` | `index.html`, `app.js` (state, poll, events), `lib/dom.js` (the only DOM sink), `lib/api.js`, `render/{cards,sessions,picker}.js`. |
+| `public/` | `index.html`, `app.js` (state, poll, events; builds the page header once), `lib/dom.js` (the only DOM sink; `icon(name)` builds lucide SVGs from the frozen `ICONS`), `lib/focus.js` (focus across rebuilds), `lib/api.js`, `render/{cards,sessions,picker}.js`, `style.css` (cc tokens and component values). |
 
 ## Data flow
 
@@ -35,6 +35,10 @@ Browser poll (`POLL_MS`) → `GET api/view` → `service.view()` → one `ccClie
 
 Polling, not push: each view request does one coalesced cc read, so lag is bounded by `POLL_MS` plus cc's own update. The frontend re-renders session sections and the open picker on every poll, but cards and todos only when their data signature changes, and defers that while focus is inside a form. Only poll refreshes are deferred: `mutate` in `public/app.js` refreshes with `force`, so a change made on the page re-renders at once even though the submitting control still has focus. A change closes and clears the form that submitted it (its key is `submitted` in `mutate`); any form with that same key is treated as the submitted one, even if the user reopened it meanwhile. Every other open form stays open and keeps its typed text across `renderAll` (`captureDrafts`/`restoreDrafts`, keyed by the form's `data-*` attribute); the focused field and caret are restored only when the frame's document had focus at capture time, so a slow change never pulls focus out of cc's UI. If the follow-up view read fails, the submitted form is still closed or cleared. `mutate` also allows one request in flight; calls made meanwhile are dropped without sending.
 
+Page structure: `mount` builds the sticky header (`data-page-head`: title, `data-summary`, `data-filter`, `data-new`, `data-banner`) once, and a `data-cards` list; `renderAll` clears and rebuilds only the list, while `renderBanner`/`renderSummary`/`applyFilter` update the header and toggle `hidden` on cards in place. So the filter keeps its value, focus and caret through every poll, and since it sits outside every `<form>` it never defers a poll. Page-memory state in `mount`: `collapsed` (card ids) and `folded` (`foldKey(cardId, group)`) are separate from `ui`, so `closeForms` never resets them; `picker.query` survives picker rebuilds.
+
+Focus across rebuilds (`public/lib/focus.js`): a focused node is keyed by its card (`data-card` of the closest card, `''` outside one) plus its first `data-*` attribute and value, because one session can sit on several cards. `renderSessions` captures and restores it around every rebuild; `renderAll` keeps `captureDrafts`/`restoreDrafts` for form fields and restores any other focused node by key. Each action may name a focus target (`T` in `app.js`), passed through `mutate`'s `via.focus` and `refresh` to `renderAll`. Both capture and targets apply only when `document.hasFocus()` held; a target set by a landed change also yields when focus went back into a draft the user was typing in elsewhere. `mutate` sets `aria-busy` on `data-cards` while a change is in flight.
+
 ## Security
 
 - CSP, nosniff and no-store on every response, including errors and `clientError`.
@@ -54,11 +58,15 @@ Run with `npm test` (`node --test`, no network, no real data dir; the script uns
 | cc client, inactive reasons | `tests/model/ccClient.test.mjs`, `tests/model/inactive.test.mjs` |
 | HTTP, boot | `tests/server/` (a `createApp` over a fake cc and a temp dir; a spawned `server.js`) |
 | UI | `tests/ui/render.test.mjs` (happy-dom, stub `api`/`bridge`, manual scheduler) |
-| Source scans, identity, config | `tests/safety/`, `tests/core/` |
-| Gated | `RUN_CC_MIRROR=1` (`ccSync`), `RUN_CC_MANIFEST=1` (`tests/gated/ccManifest.test.mjs`), both with `CC_PROJECTS_ROOT` |
+| UI focus module | `tests/ui/focus.test.mjs` (happy-dom) |
+| Source scans, style guard, identity, config | `tests/safety/` (`style.test.mjs`: tokens, colour literals, font, CSP), `tests/core/` |
+| Gated | `RUN_CC_MIRROR=1` (`ccSync`), `RUN_CC_MANIFEST=1` (`tests/gated/ccManifest.test.mjs`), `RUN_CC_STYLE=1` (`tests/safety/style.test.mjs`: the fallback palette vs cc's `themeTokens.css`, derived tokens vs `index.css`, the `COPIED` component values vs their cc class tokens, `ICONS` vs cc's lucide-react), all with `CC_PROJECTS_ROOT` |
 
 Helpers: `tests/helpers/fakeCc.mjs` (a fake cc with mutable instances and locate answers), `tests/helpers/fixtures.mjs`. Every test makes and removes its own temp dir.
 
 ## Visual harness
 
-`npm run harness` (`harness/playwright/golden-path.mjs`) boots the server with a sandboxed data dir against the fake cc, seeds a card over the API, stubs `window.ccBridge`, asserts the groups, picker set, open/refusal behaviour and inert hostile text, and asserts the page never scrolls horizontally at narrow and normal widths with very long unbroken text, and writes screenshots (light, dark, refusal, picker, standalone, narrow, narrow picker) to the gitignored `harness/playwright/screenshots/`. It needs `CC_PROJECTS_ROOT` to find the shared code-playwright harness.
+Both scripts need `CC_PROJECTS_ROOT` to find the shared code-playwright harness, share `harness/playwright/seed.mjs` (fake cc, sandboxed server, seeded cards, `ccBridge` stub, `bootCcDown`), and never touch a real data dir, projects root or cc.
+
+- `npm run harness` (`golden-path.mjs`): asserts the groups, picker set, open/refusal behaviour and inert hostile text; that the page never scrolls horizontally at 900px and 380px with very long unbroken text, in every state (cards, picker, collapsed, filtered, no match, edit card, delete confirm, edit todo, filtered picker, empty, cc unreachable); that a folded card still shows its badges; that a Tab-focused session row keeps focus through a poll; that two todos can be added from the keyboard in a row; that Esc closes the picker. Screenshots (each new state light and dark) go to the gitignored `harness/playwright/screenshots/`.
+- `npm run harness:sweep` (`sweep.mjs`): every state at 320, 380, 600, 900 and 1280px in light and dark, plus `1280-embedded` (`data-cc-theme` set and `--cc-session-width: 720px`), to `$SHOTS_DIR` (default `harness/playwright/screenshots/sweep`) as `<state>/<width>-<theme>.png` with an `index.md`. States are reached through the stable `data-*` hooks only, so the same script captures any version for before/after review; states a version lacks are skipped. No assertions.
