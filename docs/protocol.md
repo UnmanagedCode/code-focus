@@ -20,7 +20,8 @@ Served by `src/http/app.js` under the plugin's URL prefix (`/plugins/code-focus/
 
 Shapes:
 - `cc`: `{ok:true}` or `{ok:false, error}`.
-- View card: `{id, title, description, todos:[{id,text,done}], attached:[{sessionId,label}], groups}`; `groups` is `null` when cc is unavailable, else `[{key, heading, rows:[{sessionId,label,reason,unread}]}]` with `key` in `waiting|running|finished|inactive`.
+- View card: `{id, title, description, todos:[{id,text,done}], attached:[{sessionId,label}], groups}`; `groups` is `null` when cc is unavailable, else `[{key, heading, rows:[{sessionId,label,reason,unread,dot}]}]` with `key` in `waiting|running|finished|inactive`.
+- `dot` (additive): `{status, waiting:'worker'|'job'|null, needsYou:boolean}`, the row's status dot as cc's sidebar `dotState` derives it (`dotOf` in `src/groups.js`). `status` is the instance's display status; a listed dead instance gives `exited`/`crashed`, an unlisted attachment `offline`.
 - Picker `groups` use the same shape (live groups only); `[]` when cc is unavailable.
 - Card (mutation results): the view card without `groups`.
 
