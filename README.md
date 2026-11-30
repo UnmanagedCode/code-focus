@@ -6,7 +6,7 @@ It has no MCP tools, depends on no other plugin and links to no project or workt
 
 ## Using it
 
-- **Cards.** New card, then Edit or Delete (inline confirm) on each card. Cards keep the order they were created in. Click a card's title to fold it; a folded card still shows how many sessions wait on you and its todo progress. The header's filter narrows the list; its summary counts cards and sessions waiting on you.
+- **Cards.** New card, then Edit or Delete (inline confirm) on each card. Drag a card's grip, or use ↑/↓ on it, to reorder. Click a card's title to fold it; a folded card still shows how many sessions wait on you and its todo progress. The header's filter narrows the list; its summary counts cards and sessions waiting on you.
 - **Todos.** Add, edit, tick and delete per card. A ticked todo stays listed, struck through.
 - **Attach.** *Attach* (in a card's Sessions head) opens a filterable picker of the sessions in cc's sidebar top pane (live conductors and hand-spawned sessions; conducted workers are not offered). Sessions already on the card are disabled. One session may sit on several cards.
 - **Groups.** A card's sessions sit under the sidebar headings (Waiting on you, Running, Finished) or Inactive, styled like cc's sidebar Strip; a heading folds its group. Each row shows cc's status dot, a label and why it is in its group; a Finished row with an unseen turn end is bold.
@@ -46,7 +46,7 @@ By symbol: `DEFAULT_PORT` (`src/config.js`), `POLL_MS` (`public/app.js`), `LOCAT
 ```
 conductor.plugin.json   manifest        server.js   wiring only
 src/                    config, ccMirror, groups, ccClient, inactive, model, store, service, http/app
-public/                 index.html, app.js, style.css, lib/ (dom, focus, api), render/ (cards, sessions, picker)
+public/                 index.html, app.js, style.css, lib/ (dom, focus, api), render/ (cards, sessions, picker, search, reorder)
 tests/  harness/playwright/  docs/
 ```
 
@@ -58,7 +58,7 @@ Docs: [features](docs/features.md) · [protocol](docs/protocol.md) · [architect
 - Conductor order uses instance activity only; cc also folds in `.conduct` disk-row activity.
 - The Inactive reason for an unlisted session can lag by up to `LOCATE_TTL_MS`.
 - An Inactive label is the last one seen.
-- No card ordering or archiving.
+- No archiving.
 - Collapse, fold and filter state is per page load.
 - While cc is unreachable no status is shown; attachments render as a plain list.
 - `GET api/view` refreshes stored labels, so a read can write the file (text copied from cc only).

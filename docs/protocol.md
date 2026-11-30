@@ -12,6 +12,7 @@ Served by `src/http/app.js` under the plugin's URL prefix (`/plugins/code-focus/
 | POST | `/api/cards` | `{title, description?}` | `201` card |
 | PATCH | `/api/cards/:id` | `{title?, description?}` | `200` card |
 | DELETE | `/api/cards/:id` | `{}` | `204` |
+| POST | `/api/cards/:id/move` | `{before: id\|null}` (required) | `204` |
 | POST | `/api/cards/:id/todos` | `{text}` | `201` todo |
 | PATCH | `/api/cards/:id/todos/:todoId` | `{text?, done?}` | `200` todo |
 | DELETE | `/api/cards/:id/todos/:todoId` | `{}` | `204` |
@@ -23,6 +24,7 @@ Shapes:
 - View card: `{id, title, description, todos:[{id,text,done}], attached:[{sessionId,label}], groups}`; `groups` is `null` when cc is unavailable, else `[{key, heading, rows:[{sessionId,label,reason,unread,dot}]}]` with `key` in `waiting|running|finished|inactive`.
 - `dot` (additive): `{status, waiting:'worker'|'job'|null, needsYou:boolean}`, the row's status dot as cc's sidebar `dotState` derives it (`dotOf` in `src/groups.js`). `status` is the instance's display status; a listed dead instance gives `exited`/`crashed`, an unlisted attachment `offline`.
 - Picker `groups` use the same shape (live groups only); `[]` when cc is unavailable.
+- `cards` in the view are in manual order: the order of the stored list. `move` puts the card before the card `before` names, or last when `before` is `null`; moving to the place it already holds is a valid no-op.
 - Card (mutation results): the view card without `groups`.
 
 Rules for every non-GET request:
@@ -35,12 +37,13 @@ Other statuses and codes:
 
 | Code | Status | When |
 |---|---|---|
-| `INVALID_ARGUMENT` | 400 | validation (title/text empty or too long, bad `done`, bad session id, unknown key) |
+| `INVALID_ARGUMENT` | 400 | validation (title/text empty or too long, bad `done`, bad session id, unknown key, move with `before` missing, not a string or null, or equal to the card itself) |
 | `CARD_UNKNOWN` | 404 | no such card |
 | `TODO_UNKNOWN` | 404 | no such todo |
 | `SESSION_NOT_ATTACHED` | 404 | detach of a session not on the card |
 | `NOT_FOUND` | 404 | unknown `/api/*` path |
 | `METHOD_NOT_ALLOWED` | 405 | known path, other method (non-API paths: plain-text 405) |
+| `ANCHOR_UNKNOWN` | 409 | move's `before` names no card (e.g. deleted by another client); nothing changes |
 | `NOT_IN_TOP_PANE` | 409 | attach of a session not live in the top pane, checked against a fresh cc read |
 | `CC_UNAVAILABLE` | 503 | attach while cc is unset, unreachable or answers badly |
 | `STORE_UNREADABLE`, `STORE_VERSION_UNSUPPORTED`, `STORE_WRITE_FAILED` | 500 | store problems |

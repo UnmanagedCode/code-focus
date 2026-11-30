@@ -76,6 +76,20 @@ export function deleteCard(doc, id) {
   doc.cards = doc.cards.filter((c) => c.id !== id);
 }
 
+/** Moves a card before the card `body.before` names, or to the end when it is null. The array order is the card order. */
+export function moveCard(doc, id, body) {
+  onlyKeys(body, ['before']);
+  if (!('before' in body)) throw invalid('before is required (a card id, or null for the end)');
+  const { before } = body;
+  if (before !== null && typeof before !== 'string') throw invalid('before must be a card id or null');
+  const card = cardOf(doc, id);
+  if (before === id) throw invalid('a card cannot move before itself');
+  if (before !== null && !doc.cards.some((c) => c.id === before)) throw new FocusError('ANCHOR_UNKNOWN', 409, `no card ${before} to move before`);
+  const rest = doc.cards.filter((c) => c !== card);
+  rest.splice(before === null ? rest.length : rest.findIndex((c) => c.id === before), 0, card);
+  doc.cards = rest;
+}
+
 export function addTodo(doc, cardId, body, newId = randomUUID) {
   onlyKeys(body, ['text']);
   const card = cardOf(doc, cardId);

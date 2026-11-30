@@ -54,6 +54,11 @@ test('every route returns its documented status and shape', async (t) => {
   assert.equal(todo.status, 201);
   const ticked = await api.call('PATCH', `/api/cards/${id}/todos/${todo.json.id}`, { done: true });
   assert.deepEqual([ticked.status, ticked.json.done], [200, true]);
+  const second = (await api.call('POST', '/api/cards', { title: 'Second' })).json.id;
+  const moved = await api.call('POST', `/api/cards/${second}/move`, { before: id });
+  assert.equal(moved.status, 204);
+  assert.deepEqual((await api.call('GET', '/api/view')).json.cards.map((c) => c.id), [second, id], 'the view lists the new order');
+  assert.equal((await api.call('DELETE', `/api/cards/${second}`, {})).status, 204);
   const att = await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'live1' });
   assert.equal(att.status, 201);
   assert.equal((await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'live1' })).status, 200, 'existing attachment → 200');
@@ -105,6 +110,28 @@ test('error codes: unknown card/todo/attachment 404, validation 400, bad method 
   assert.equal((await api.call('PUT', '/api/cards', {})).status, 405);
   const nf = await api.call('GET', '/api/nope');
   assert.deepEqual([nf.status, nf.json.code], [404, 'NOT_FOUND']);
+});
+
+test('move refuses an unknown card 404 CARD_UNKNOWN, a stale anchor 409 ANCHOR_UNKNOWN, a bad body 400, a non-JSON content type 415, GET 405; the order is unchanged after each', async (t) => {
+  const api = await boot(t);
+  const a = (await newCard(api, 'A')).id;
+  const b = (await newCard(api, 'B')).id;
+  const order = async () => (await api.call('GET', '/api/view')).json.cards.map((c) => c.id);
+  const attempts = [
+    ['POST', `/api/cards/zzz/move`, { before: null }, undefined, 404, 'CARD_UNKNOWN'],
+    ['POST', `/api/cards/${b}/move`, { before: 'zzz' }, undefined, 409, 'ANCHOR_UNKNOWN'],
+    ['POST', `/api/cards/${b}/move`, {}, undefined, 400, 'INVALID_ARGUMENT'],
+    ['POST', `/api/cards/${b}/move`, { before: b }, undefined, 400, 'INVALID_ARGUMENT'],
+    ['POST', `/api/cards/${b}/move`, { before: a, extra: 1 }, undefined, 400, 'INVALID_ARGUMENT'],
+    ['POST', `/api/cards/${b}/move`, { before: 7 }, undefined, 400, 'INVALID_ARGUMENT'],
+    ['POST', `/api/cards/${b}/move`, `{"before":"${a}"}`, { 'Content-Type': 'text/plain' }, 415, 'UNSUPPORTED_MEDIA_TYPE'],
+    ['GET', `/api/cards/${b}/move`, undefined, {}, 405, 'METHOD_NOT_ALLOWED'],
+  ];
+  for (const [method, p, body, headers, status, errCode] of attempts) {
+    const r = await api.call(method, p, body, headers);
+    assert.deepEqual([r.status, r.json.code], [status, errCode], `${method} ${p} ${JSON.stringify(body)}`);
+    assert.deepEqual(await order(), [a, b]);
+  }
 });
 
 test('attaching a conducted worker or a dead session is 409 NOT_IN_TOP_PANE; an unknown card is 404 before cc is asked', async (t) => {

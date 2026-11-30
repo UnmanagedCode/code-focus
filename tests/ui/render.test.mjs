@@ -3,41 +3,7 @@ import assert from 'node:assert/strict';
 import { Window } from 'happy-dom';
 import { EVIL } from '../helpers/fixtures.mjs';
 
-// Each test gets its own happy-dom window; the modules read the global `document`.
-function setup({ bridge, view, picker, send } = {}) {
-  const win = new Window({ url: 'http://localhost/plugins/code-focus/' });
-  globalThis.document = win.document;
-  globalThis.FormData = win.FormData;
-  const root = win.document.createElement('main');
-  win.document.body.appendChild(root);
-  const sent = [];
-  // gate: a promise `api/view` reads wait on; viewOk: false makes them fail.
-  const state = { view, picker, gate: null, viewOk: true };
-  const api = {
-    getJson: async (p) => {
-      if (p === 'api/view' && state.gate) await state.gate;
-      if (p === 'api/view' && !state.viewOk) return { ok: false, status: 502, body: null };
-      return { ok: true, status: 200, body: p === 'api/view' ? state.view : state.picker };
-    },
-    send: async (method, path, body) => { sent.push({ method, path, body }); return send ? send(method, path, body) : { ok: true, status: 200, body: {} }; },
-  };
-  let queued = null;
-  const schedule = (fn) => { queued = fn; };
-  return { win, root, sent, state, api, bridge, schedule, tick: async () => { const f = queued; queued = null; await f(); }, mountArgs: { api, bridge, schedule } };
-}
-const row = (sessionId, label, reason = 'working', unread = false) => ({ sessionId, label, reason, unread });
-const card = (over = {}) => ({ id: 'c1', title: 'Card', description: '', todos: [], attached: [], groups: [], ...over });
-const view = (cards, cc = { ok: true }) => ({ cc, cards });
-const flush = () => new Promise((r) => setTimeout(r, 0));
-async function boot(opts) {
-  const { mount } = await import('../../public/app.js');
-  const s = setup(opts);
-  const app = mount(s.root, s.mountArgs);
-  await app.start();
-  return { ...s, app };
-}
-const q = (s, sel) => s.root.querySelector(sel);
-const qa = (s, sel) => [...s.root.querySelectorAll(sel)];
+import { setup, row, card, view, flush, boot, q, qa } from '../helpers/ui.mjs';
 
 test('untrusted text is inert: hostile card, description, todo and session text renders as literal text with no injected elements or attributes', async () => {
   for (const evil of EVIL) {

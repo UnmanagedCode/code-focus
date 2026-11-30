@@ -87,6 +87,7 @@ function cardActions(card, ctx) {
     return onEscape(confirm, () => actions.closeForms());
   }
   return el('div', { class: 'card-actions' },
+    ctx.reorder.handle(card.id),
     listen(iconButton('pencil', 'Edit card', { 'data-edit': card.id }), 'click', () => actions.editCard(card.id)),
     listen(iconButton('trash-2', 'Delete card', { 'data-delete': card.id }), 'click', () => actions.askDelete(card.id)));
 }

@@ -104,3 +104,40 @@ test('an unsupported version throws STORE_VERSION_UNSUPPORTED and leaves the fil
   await assert.rejects(s.mutate(add('x')), { code: 'STORE_VERSION_UNSUPPORTED' });
   assert.equal(await nodeFs.readFile(file, 'utf8'), body);
 });
+
+const titles = (s) => s.snapshot().cards.map((c) => c.title);
+
+test('a focus.json in the current format with no order field loads with cards in file order and is not rewritten by load or snapshot', async (t) => {
+  const dir = await tmp(t);
+  const file = path.join(dir, 'focus.json');
+  const raw = JSON.stringify({ version: 1, cards: ['z', 'a', 'm'].map((title) => ({ id: `id-${title}`, title, description: '', todos: [], sessions: [] })) }, null, 2);
+  await nodeFs.writeFile(file, raw);
+  const before = await nodeFs.readFile(file);
+  const s = await open(dir);
+  assert.deepEqual(titles(s), ['z', 'a', 'm']);
+  s.snapshot();
+  assert.deepEqual(await nodeFs.readFile(file), before);
+  assert.deepEqual(await nodeFs.readdir(dir), ['focus.json']);
+});
+
+test('a move persists across a restart', async (t) => {
+  const dir = await tmp(t);
+  const s1 = await open(dir);
+  await s1.mutate(add('a'));
+  await s1.mutate(add('b'));
+  const c = await s1.mutate(add('c'));
+  await s1.mutate((doc) => m.moveCard(doc, c.id, { before: doc.cards[0].id }));
+  assert.deepEqual(titles(await open(dir)), ['c', 'a', 'b']);
+});
+
+test('a refused move leaves focus.json byte-identical', async (t) => {
+  const dir = await tmp(t);
+  const s = await open(dir);
+  const a = await s.mutate(add('a'));
+  await s.mutate(add('b'));
+  const before = await nodeFs.readFile(path.join(dir, 'focus.json'));
+  await assert.rejects(s.mutate((doc) => m.moveCard(doc, a.id, { before: 'gone' })), { code: 'ANCHOR_UNKNOWN' });
+  await assert.rejects(s.mutate((doc) => m.moveCard(doc, 'gone', { before: null })), { code: 'CARD_UNKNOWN' });
+  assert.deepEqual(await nodeFs.readFile(path.join(dir, 'focus.json')), before);
+  assert.deepEqual(titles(s), ['a', 'b']);
+});

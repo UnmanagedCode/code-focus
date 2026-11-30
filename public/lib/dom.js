@@ -47,6 +47,14 @@ export const ICONS = Object.freeze({
   x: [['path', { d: 'M18 6 6 18' }], ['path', { d: 'm6 6 12 12' }]],
   check: [['path', { d: 'M20 6 9 17l-5-5' }]],
   'chevron-right': [['path', { d: 'm9 18 6-6-6-6' }]],
+  'grip-vertical': [
+    ['circle', { cx: '9', cy: '12', r: '1' }],
+    ['circle', { cx: '9', cy: '5', r: '1' }],
+    ['circle', { cx: '9', cy: '19', r: '1' }],
+    ['circle', { cx: '15', cy: '12', r: '1' }],
+    ['circle', { cx: '15', cy: '5', r: '1' }],
+    ['circle', { cx: '15', cy: '19', r: '1' }],
+  ],
   search: [['path', { d: 'm21 21-4.34-4.34' }], ['circle', { cx: '11', cy: '11', r: '8' }]],
 });
 const SVG_NS = 'http://www.w3.org/2000/svg';

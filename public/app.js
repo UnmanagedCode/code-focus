@@ -4,6 +4,7 @@ import { renderCard, newCardForm } from './render/cards.js';
 import { fillSessions, foldKey, scrollOf } from './render/sessions.js';
 import { ccDownText } from './lib/text.js';
 import { searchField } from './render/search.js';
+import { createReorder, syncGrips } from './render/reorder.js';
 
 export const POLL_MS = 3000;
 
@@ -33,6 +34,7 @@ const T = {
   editTodoText: (id, todoId) => ({ card: id, attr: 'data-edit-todo', value: todoId, field: 'text' }),
   tick: (id, todoId) => ({ card: id, attr: 'data-tick', value: todoId }),
   attach: (id) => ({ attr: 'data-attach', value: id }),
+  move: (id) => ({ attr: 'data-move', value: id }),
   pickerFilter: (id) => ({ card: id, attr: 'data-picker-filter' }),
 };
 
@@ -65,14 +67,19 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   const banner = el('div', { 'data-banner': true, role: 'status', class: 'banner alert', hidden: true });
   const cards = el('div', { class: 'cards', 'data-cards': true, 'aria-busy': 'false' });
   clear(root);
-  root.appendChild(el('header', { class: 'page-head', 'data-page-head': true },
+  const announce = el('p', { class: 'sr-only', 'data-announce': true, 'aria-live': 'polite' });
+  const pageHead = el('header', { class: 'page-head', 'data-page-head': true },
     el('div', { class: 'page-head-row' },
       el('div', { class: 'page-title-block' }, el('h1', { class: 'page-title' }, 'Code Focus'), summary),
       el('div', { class: 'page-actions' },
         search.node,
         newButton)),
-    banner));
+    banner,
+    announce);
+  root.appendChild(pageHead);
   root.appendChild(cards);
+  const canReorder = () => !query && cardsOf().length > 1 && !pending;
+  const reorder = createReorder({ list: cards, head: pageHead, enabled: canReorder, move: (id, before) => actions.moveCard(id, before), onEnd: (sent) => { if (!sent && deferred) renderAll(); } });
   listen(filterInput, 'input', () => { query = filterInput.value; applyFilter(); });
   listen(filterInput, 'keydown', (e) => { if (e.key === 'Escape' && filterInput.value) { e.preventDefault(); actions.clearFilter(); } });
   listen(newButton, 'click', () => actions.newCard());
@@ -101,6 +108,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
         el('p', null, `No cards match “${query}”.`),
         listen(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-clear-filter': true }, 'Clear filter'), 'click', () => actions.clearFilter())));
     }
+    syncGrips(cards, { movable: !query && cardsOf().length > 1, filtered: !!query });
     renderSummary();
   }
   function renderSummary() {
@@ -112,7 +120,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     summary.textContent = parts.join(' · ');
   }
 
-  const ctx = () => ({ embedded: !!bridge, ui, refusals, picker, actions, collapsed, folded, ccDown: ccDown() });
+  const ctx = () => ({ reorder, embedded: !!bridge, ui, refusals, picker, actions, collapsed, folded, ccDown: ccDown() });
 
   // Session sections rebuild on every poll; focus on a row, Detach, Attach, a group toggle or the picker filter is carried across.
   // `scrolls` (card id → scrollOf) carries the scroll positions across a rebuild of the whole list, whose containers start empty.
@@ -213,12 +221,12 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     }
     const next = signature(view);
     if (force || next !== sig) {
-      if (!force && focusInForm()) { deferred = true; renderSessions(); renderSummary(); renderBanner(); return; }
+      if (!force && (focusInForm() || reorder.active())) { deferred = true; renderSessions(); renderSummary(); renderBanner(); return; }
       sig = next;
       renderAll(submitted, focus);
       return;
     }
-    if (deferred && !focusInForm()) { renderAll(); return; }
+    if (deferred && !focusInForm() && !reorder.active()) { renderAll(); return; }
     renderSessions();
     renderSummary();
     renderBanner();
@@ -265,6 +273,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   const NOW = { now: true };
   const focusNow = (target) => { if (document.hasFocus()) focusTarget(root, target); };
 
+  const cardNode = (id) => [...cards.querySelectorAll('[data-card]')].find((n) => n.getAttribute('data-card') === id);
   const cardPath = (id) => `api/cards/${encodeURIComponent(id)}`;
   const todoPath = (id, todoId) => `${cardPath(id)}/todos/${encodeURIComponent(todoId)}`;
 
@@ -285,6 +294,26 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     deleteCard: (id) => mutate('DELETE', cardPath(id), {}, { form: null, closes: { field: 'confirmDelete', value: id }, focus: T.newButton }),
     addTodo: (id, body) => mutate('POST', `${cardPath(id)}/todos`, body, { form: formKey('data-add-todo', id), closes: null, focus: T.addTodo(id) }),
     editTodoText: (id, todoId, text) => mutate('PATCH', todoPath(id, todoId), { text }, { form: formKey('data-edit-todo', todoId), closes: { field: 'editTodo', value: `${id}\0${todoId}` }, focus: T.editTodoBtn(id, todoId) }),
+    async moveCard(id, before) {
+      if (pending) return;
+      const node = cardNode(id);
+      if (!node) return;
+      // Show the move at once; the server's order replaces it when the view read lands.
+      const nodes = [...cards.querySelectorAll('[data-card]')];
+      cards.insertBefore(node, before ? cardNode(before) : nodes[nodes.length - 1].nextSibling);
+      focusNow(T.move(id)); // moving the node blurred it
+      const res = await mutate('POST', `${cardPath(id)}/move`, { before }, { focus: T.move(id) });
+      if (!res.ok) {
+        // Put the server's order back; a successful view read clears `error`, so show the refusal again.
+        const refusal = error;
+        await refresh({ force: true, focus: T.move(id) });
+        if (refusal && !error) { error = refusal; renderBanner(); }
+        return;
+      }
+      if (error) return; // the view read failed: the list still shows the old order, so there is no position to announce
+      const at = cardsOf().findIndex((c) => c.id === id);
+      announce.textContent = `Moved to position ${at + 1} of ${cardsOf().length}`;
+    },
     tickTodo: (id, todoId, done) => mutate('PATCH', todoPath(id, todoId), { done }, { focus: T.tick(id, todoId) }),
     deleteTodo: (id, todoId) => mutate('DELETE', todoPath(id, todoId), {}, { focus: T.addTodo(id) }),
     async openPicker(cardId) {

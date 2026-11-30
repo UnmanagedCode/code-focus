@@ -79,6 +79,7 @@ export function createService({ store, cc, inactive, newId, log = console.error 
     createCard: (body) => store.mutate((doc) => cardView(model.createCard(doc, body, newId))),
     updateCard: (id, body) => store.mutate((doc) => cardView(model.updateCard(doc, id, body))),
     deleteCard: (id) => store.mutate((doc) => model.deleteCard(doc, id)),
+    moveCard: (id, body) => store.mutate((doc) => model.moveCard(doc, id, body)),
     addTodo: (cardId, body) => store.mutate((doc) => model.addTodo(doc, cardId, body, newId)),
     updateTodo: (cardId, todoId, body) => store.mutate((doc) => model.updateTodo(doc, cardId, todoId, body)),
     deleteTodo: (cardId, todoId) => store.mutate((doc) => model.deleteTodo(doc, cardId, todoId)),

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVIL } from '../../tests/helpers/fixtures.mjs';
-import { browser, startSeededCc, bootPlugin, bootCcDown, seedCards, bridgeStub as stub } from './seed.mjs';
+import { browser, startSeededCc, bootPlugin, bootCcDown, seedCards, poster, bridgeStub as stub } from './seed.mjs';
 import { POLL_MS } from '../../public/app.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +50,124 @@ async function clearFits(page, box, where) {
   assert.ok(g.textRight <= g.clear.left, `${where}: clear button clears the text area`);
   assert.ok(g.clear.right <= g.inputRight, `${where}: clear button sits inside the field`);
 }
+const cardOrder = (page) => page.$$eval('[data-card]', (n) => n.map((x) => x.getAttribute('data-card')));
+const box = async (page, sel) => { const b = await page.locator(sel).boundingBox(); assert.ok(b, `${sel} is on screen`); return b; };
+const center = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+// A move shows at once but holds the one-change-in-flight lock until its view read lands.
+const idle = (page) => page.waitForSelector('[data-cards][aria-busy="false"]');
+const collapseAll = async (page) => { for (const t of await page.locator('[data-toggle]').all()) await t.click(); };
+
+// Card reorder at `w`: mouse drag (indicator, no overflow, persistence), keyboard (focus kept through a poll) and the filter lock.
+async function reorderMouse(page, w, ids) {
+  const [first, , last] = ids;
+  await collapseAll(page);
+  const from = center(await box(page, `[data-card="${last}"] [data-move]`));
+  const target = await box(page, `[data-card="${first}"]`);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, target.y + 6, { steps: 12 });
+  await page.waitForSelector(`[data-card="${first}"][data-drop="before"]`);
+  assert.equal(await page.locator(`[data-card="${last}"][data-dragging]`).count(), 1, `${w}: the dragged card dims`);
+  assert.equal(await page.locator('[data-drop]').count(), 1, `${w}: one indicator`);
+  await noOverflow(page, `${w} dragging`);
+  await shootBoth(page, `${w}-dragging`);
+  await page.mouse.up();
+  await page.waitForFunction(([a]) => document.querySelector('[data-card]')?.getAttribute('data-card') === a, [last]);
+  await idle(page);
+  assert.deepEqual(await cardOrder(page), [last, first, ids[1]], `${w}: dropped before the first card`);
+  assert.equal(await page.locator('[data-drop], [data-dragging]').count(), 0, `${w}: indicator and dimming cleared`);
+  await page.reload();
+  await page.waitForSelector('[data-card]');
+  assert.deepEqual(await cardOrder(page), [last, first, ids[1]], `${w}: the order persisted`);
+  // Put it back for the next width.
+  await page.focus(`[data-card="${last}"] [data-move]`);
+  await page.keyboard.press('End');
+  await page.waitForFunction(([a]) => [...document.querySelectorAll('[data-card]')].pop().getAttribute('data-card') === a, [last]);
+  await idle(page);
+  assert.deepEqual(await cardOrder(page), [first, ids[1], last]);
+}
+
+async function reorderKeyboardAndFilter(page, ids) {
+  const [first, mid, last] = ids;
+  await page.focus(`[data-card="${first}"] [data-move]`);
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(([a]) => document.querySelectorAll('[data-card]')[1]?.getAttribute('data-card') === a, [first]);
+  await idle(page);
+  assert.deepEqual(await cardOrder(page), [mid, first, last]);
+  const active = () => page.evaluate(() => document.activeElement?.closest('[data-card]')?.getAttribute('data-card') + ':' + document.activeElement?.hasAttribute('data-move'));
+  assert.equal(await active(), `${first}:true`, 'focus stays on the moved card\'s grip');
+  await page.waitForTimeout(POLL_MS + 500);
+  assert.equal(await active(), `${first}:true`, 'and through a poll');
+  assert.deepEqual(await cardOrder(page), [mid, first, last]);
+
+  await page.fill('[data-filter]', 'billing');
+  assert.equal(await page.locator('[data-move]:not([disabled])').count(), 0, 'every grip is disabled while filtering');
+  await page.fill('[data-filter]', '');
+  assert.equal(await page.locator('[data-move][disabled]').count(), 0, 'and enabled again when it clears');
+}
+
+async function reorderTouch(b, url) {
+  const ctx = await b.newContext({ viewport: { width: 380, height: 500 }, hasTouch: true });
+  try {
+    const page = await ctx.newPage();
+    watch(page);
+    await page.addInitScript(stub);
+    await page.goto(url);
+    await page.waitForSelector('[data-card]');
+    await collapseAll(page);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight + 200), 'the page can pan');
+    await page.evaluate(() => window.scrollTo(0, 300));
+    await page.waitForFunction(() => window.scrollY === 300);
+    // Two neighbours that sit well inside the viewport, below the sticky header.
+    const [prev, mover] = await page.evaluate(() => {
+      const nodes = [...document.querySelectorAll('[data-card]')];
+      const i = nodes.findIndex((n) => n.getBoundingClientRect().top > 160 && n.getBoundingClientRect().bottom < innerHeight - 60);
+      return [nodes[i].getAttribute('data-card'), nodes[i + 1].getAttribute('data-card')];
+    });
+    const from = center(await box(page, `[data-card="${mover}"] [data-move]`));
+    const above = await box(page, `[data-card="${prev}"]`);
+    const cdp = await ctx.newCDPSession(page);
+    const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: from.x, y, id: 1 }] });
+    const scrollY = await page.evaluate(() => window.scrollY);
+    await touch('touchStart', from.y);
+    for (let i = 1; i <= 8; i += 1) await touch('touchMove', from.y + ((above.y + 6 - from.y) * i) / 8);
+    await page.waitForSelector(`[data-card="${prev}"][data-drop="before"]`);
+    await touch('touchEnd', 0);
+    await page.waitForFunction(([a, b2]) => { const o = [...document.querySelectorAll('[data-card]')].map((n) => n.getAttribute('data-card')); return o.indexOf(a) === o.indexOf(b2) - 1; }, [mover, prev]);
+    assert.equal(await page.evaluate(() => window.scrollY), scrollY, 'the touch drag did not pan the page');
+  } finally {
+    await ctx.close();
+  }
+}
+
+// Dragging into the top edge scrolls the page by itself; dropping there makes the card first.
+async function reorderAutoScroll(b, url) {
+  const ctx = await b.newContext({ viewport: { width: 380, height: 600 } });
+  try {
+    const page = await ctx.newPage();
+    watch(page);
+    await page.addInitScript(stub);
+    await page.goto(url);
+    await page.waitForSelector('[data-card] [data-group]');
+    const last = (await cardOrder(page)).at(-1);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const start = await page.evaluate(() => window.scrollY);
+    assert.ok(start > 300, 'the expanded list is taller than the viewport');
+    const from = center(await box(page, `[data-card="${last}"] [data-move]`));
+    const headBottom = await page.$eval('[data-page-head]', (n) => n.getBoundingClientRect().bottom);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, headBottom + 10, { steps: 10 });
+    await page.waitForFunction((y0) => window.scrollY < y0 - 100, start);
+    await page.waitForFunction(() => window.scrollY === 0);
+    await page.mouse.up();
+    await page.waitForFunction(([a]) => document.querySelector('[data-card]')?.getAttribute('data-card') === a, [last]);
+    assert.equal((await cardOrder(page))[0], last, 'dropped in the top edge zone: the card is first');
+  } finally {
+    await ctx.close();
+  }
+}
+
 const visibleCards = (page) => page.$$eval('[data-card]', (n) => n.filter((x) => !x.hidden).length);
 
 // The overhaul's states, each checked for horizontal overflow and screenshot in both themes at `w`.
@@ -116,6 +234,11 @@ async function newStates(page, w, card, long) {
 
 try {
   const { card, long } = await seedCards(srv.url);
+  const reorderSrv = await bootPlugin(fake.url);
+  extra.push(reorderSrv);
+  const seeded = await seedCards(reorderSrv.url);
+  const post = poster(reorderSrv.url);
+  const short = await post('/api/cards', { title: 'Quick chore' });
   fake.settle();
 
   await withPage(async (page) => {
@@ -301,6 +424,35 @@ try {
     await page.waitForSelector('.todo:has-text("First todo")', { timeout: 2000 });
     await page.screenshot({ path: path.join(shots, '08-created-from-ui.png'), fullPage: true });
   }, { viewport: { width: 900, height: 1100 } });
+
+  // Reorder: its own server, so the counts above stay untouched.
+  const ids = [seeded.card.id, seeded.long.id, short.id];
+  for (const width of [900, 380, 320]) {
+    await withPage(async (page) => {
+      watch(page);
+      await page.addInitScript(stub);
+      await page.goto(reorderSrv.url);
+      await page.waitForSelector('[data-card] [data-group]');
+      assert.equal(await page.locator('[data-card] [data-move]:not([disabled])').count(), 3, `${width}: a grip per card`);
+      await reorderMouse(page, width, ids);
+      if (width === 900) await reorderKeyboardAndFilter(page, ids);
+    }, { viewport: { width, height: 900 } });
+    // The keyboard section leaves the order changed; restore the seeded order for the next width.
+    for (const id of ids) await post(`/api/cards/${id}/move`, { before: null });
+  }
+  const b = await browser.launchBrowser();
+  try {
+    for (let i = 0; i < 6; i += 1) await post('/api/cards', { title: `Extra ${i}` });
+    await reorderTouch(b, reorderSrv.url);
+  } finally {
+    await b.close();
+  }
+  const b2 = await browser.launchBrowser();
+  try {
+    await reorderAutoScroll(b2, srv.url);
+  } finally {
+    await b2.close();
+  }
 
   assert.deepEqual(errors, [], `unexpected page errors:\n${errors.join('\n')}`);
   console.log('harness: golden path passed');
