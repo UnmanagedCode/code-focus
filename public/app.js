@@ -1,6 +1,7 @@
-import { el, clear, listen } from './lib/dom.js';
+import { el, clear, listen, icon } from './lib/dom.js';
+import { captureFocus, restoreFocus, focusTarget } from './lib/focus.js';
 import { renderCard, newCardForm } from './render/cards.js';
-import { fillSessions } from './render/sessions.js';
+import { fillSessions, foldKey } from './render/sessions.js';
 
 export const POLL_MS = 3000;
 
@@ -13,23 +14,65 @@ const formKeyOf = (form) => {
   return attr ? formKey(attr, form.getAttribute(attr)) : null;
 };
 const FORM_FIELDS = 'input, textarea';
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// Focus targets (see lib/focus.js findTarget): where focus goes after an action re-renders.
+const T = {
+  newButton: { attr: 'data-new' },
+  filter: { attr: 'data-filter' },
+  newCardTitle: { attr: 'data-new-card', field: 'title' },
+  toggle: (id) => ({ attr: 'data-toggle', value: id }),
+  edit: (id) => ({ attr: 'data-edit', value: id }),
+  editTitle: (id) => ({ attr: 'data-edit-card', value: id, field: 'title' }),
+  del: (id) => ({ attr: 'data-delete', value: id }),
+  confirmCancel: (id) => ({ card: id, attr: 'data-cancel' }),
+  addTodo: (id) => ({ attr: 'data-add-todo', value: id, field: 'text' }),
+  editTodoBtn: (id, todoId) => ({ card: id, attr: 'data-edit-todo-btn', value: todoId }),
+  editTodoText: (id, todoId) => ({ card: id, attr: 'data-edit-todo', value: todoId, field: 'text' }),
+  tick: (id, todoId) => ({ card: id, attr: 'data-tick', value: todoId }),
+  attach: (id) => ({ attr: 'data-attach', value: id }),
+  pickerFilter: (id) => ({ card: id, attr: 'data-picker-filter' }),
+};
 
 export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn, ms), pollMs = POLL_MS }) {
   let view = null;
   let sig = null;
   let ui = NO_FORMS();
-  let picker = null;
+  let picker = null; // { cardId, data, query }
   let error = null;
   let stopped = false;
   let deferred = false;
   let pending = false;
+  let query = '';
   const refusals = new Map();
-  let banner = null;
+  // Page-memory view state: survives every rebuild and closeForms, resets on reload.
+  const collapsed = new Set(); // card ids
+  const folded = new Set(); // foldKey(cardId, groupKey)
 
   const cardsOf = () => view?.cards ?? [];
-  const sessionsOf = (cardId) => [...root.querySelectorAll('[data-sessions]')].find((n) => n.getAttribute('data-sessions') === cardId);
+  const sessionsOf = (cardId) => [...cards.querySelectorAll('[data-sessions]')].find((n) => n.getAttribute('data-sessions') === cardId);
   const signature = (v) => JSON.stringify(v.cards.map(({ groups, ...rest }) => rest));
   const focusInForm = () => !!(root.contains(document.activeElement) && document.activeElement?.closest?.('form'));
+  const ccDown = () => !!view && !view.cc.ok;
+
+  // ── Header: built once, updated in place, so the filter keeps its value, focus and caret through every poll.
+  const filterInput = el('input', { type: 'search', class: 'input input-sm search-input', 'data-filter': true, placeholder: 'Filter cards', 'aria-label': 'Filter cards', autocomplete: 'off' });
+  const newButton = el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-new': true }, icon('plus'), 'New card');
+  const summary = el('p', { class: 'page-summary', 'data-summary': true });
+  const banner = el('div', { 'data-banner': true, role: 'status', class: 'banner alert', hidden: true });
+  const cards = el('div', { class: 'cards', 'data-cards': true, 'aria-busy': 'false' });
+  clear(root);
+  root.appendChild(el('header', { class: 'page-head', 'data-page-head': true },
+    el('div', { class: 'page-head-row' },
+      el('div', { class: 'page-title-block' }, el('h1', { class: 'page-title' }, 'Code Focus'), summary),
+      el('div', { class: 'page-actions' },
+        el('label', { class: 'search' }, icon('search', 'search-icon'), filterInput),
+        newButton)),
+    banner));
+  root.appendChild(cards);
+  listen(filterInput, 'input', () => { query = filterInput.value; applyFilter(); });
+  listen(filterInput, 'keydown', (e) => { if (e.key === 'Escape' && filterInput.value) { e.preventDefault(); actions.clearFilter(); } });
+  listen(newButton, 'click', () => actions.newCard());
 
   function bannerText() {
     if (error) return error;
@@ -37,33 +80,63 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     return '';
   }
   function renderBanner() {
-    if (banner) banner.textContent = bannerText();
+    const text = bannerText();
+    banner.textContent = text;
+    banner.hidden = !text;
+    if (text) banner.setAttribute('data-tone', error ? 'error' : 'warning'); else banner.removeAttribute('data-tone');
   }
 
-  const ctx = () => ({ embedded: !!bridge, ui, refusals, picker, actions });
+  // ── Filter: case-insensitive substring over title, description, todo text and attached session labels.
+  const haystack = (card) => [card.title, card.description, ...card.todos.map((t) => t.text), ...card.attached.map((s) => s.label)].join('\n').toLowerCase();
+  const visibleCards = () => (query ? cardsOf().filter((c) => haystack(c).includes(query.toLowerCase())) : cardsOf());
+  function applyFilter() {
+    const shown = new Set(visibleCards().map((c) => c.id));
+    for (const node of cards.querySelectorAll('[data-card]')) node.hidden = !shown.has(node.getAttribute('data-card'));
+    cards.querySelector('[data-no-match]')?.remove();
+    if (query && cardsOf().length && !shown.size) {
+      cards.appendChild(el('div', { class: 'view-message', 'data-no-match': true },
+        el('p', null, `No cards match “${query}”.`),
+        listen(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-clear-filter': true }, 'Clear filter'), 'click', () => actions.clearFilter())));
+    }
+    renderSummary();
+  }
+  function renderSummary() {
+    if (!view) { summary.textContent = error ? '' : 'Loading…'; return; }
+    const waiting = new Set(cardsOf().flatMap((c) => c.groups?.find((g) => g.key === 'waiting')?.rows.map((r) => r.sessionId) ?? []));
+    const parts = [plural(cardsOf().length, 'card')];
+    if (waiting.size) parts.push(`${waiting.size} waiting on you`);
+    if (query) parts.push(`showing ${visibleCards().length}`);
+    summary.textContent = parts.join(' · ');
+  }
 
+  const ctx = () => ({ embedded: !!bridge, ui, refusals, picker, actions, collapsed, folded, ccDown: ccDown() });
+
+  // Session sections rebuild on every poll; focus on a row, Detach, Attach, a group toggle or the picker filter is carried across.
   function renderSessions() {
+    const focused = captureFocus(cards);
     for (const card of cardsOf()) {
       const box = sessionsOf(card.id);
       if (box) fillSessions(box, card, ctx());
     }
+    if (focused && !cards.contains(document.activeElement)) restoreFocus(cards, focused);
   }
 
   // Typed text (and the focused field) of every open form, so a rebuild does not discard a draft.
   function captureDrafts() {
     const drafts = new Map();
-    for (const form of root.querySelectorAll('form')) {
+    for (const form of cards.querySelectorAll('form')) {
       const key = formKeyOf(form);
       if (key) drafts.set(key, [...form.querySelectorAll(FORM_FIELDS)].map((f) => ({ name: f.getAttribute('name'), value: f.value })));
     }
     // Only a document that has focus gets it back: a slow change must not pull focus out of cc's own UI.
-    const active = document.hasFocus() && root.contains(document.activeElement) ? document.activeElement : null;
+    const active = document.hasFocus() && cards.contains(document.activeElement) ? document.activeElement : null;
     const form = active?.closest?.('form');
-    const focus = form && formKeyOf(form) ? { key: formKeyOf(form), name: active.getAttribute('name'), start: active.selectionStart, end: active.selectionEnd } : null;
+    const focus = form && formKeyOf(form) && active.getAttribute('name') ? { key: formKeyOf(form), name: active.getAttribute('name'), start: active.selectionStart, end: active.selectionEnd } : null;
     return { drafts, focus };
   }
+  // Returns whether focus went back into a draft's field.
   function restoreDrafts({ drafts, focus }, except) {
-    for (const form of root.querySelectorAll('form')) {
+    for (const form of cards.querySelectorAll('form')) {
       const key = formKeyOf(form);
       if (!key || key === except || !drafts.has(key)) continue;
       for (const { name, value } of drafts.get(key)) {
@@ -71,37 +144,59 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
         if (field) field.value = value;
       }
     }
-    if (!focus || focus.key === except) return;
-    const form = [...root.querySelectorAll('form')].find((f) => formKeyOf(f) === focus.key);
+    if (!focus || focus.key === except) return false;
+    const form = [...cards.querySelectorAll('form')].find((f) => formKeyOf(f) === focus.key);
     const field = form && [...form.querySelectorAll(FORM_FIELDS)].find((f) => f.getAttribute('name') === focus.name);
-    if (!field) return;
+    if (!field) return false;
     field.focus();
     if (focus.start != null) try { field.setSelectionRange(focus.start, focus.end); } catch { /* field type without a selection */ }
+    return true;
   }
 
-  // `submitted` is the key of the form whose change just landed: it is rebuilt fresh; every other form keeps its draft.
-  function renderAll(submitted = null) {
-    const saved = captureDrafts();
-    deferred = false;
-    clear(root);
-    banner = el('p', { 'data-banner': true, role: 'status', class: 'banner' }, bannerText());
-    root.appendChild(el('div', { class: 'toolbar' },
-      ui.newCard ? newCardForm(actions) : listen(el('button', { type: 'button', 'data-new': true }, 'New card'), 'click', () => { ui = { ...NO_FORMS(), newCard: true }; renderAll(); }),
-      banner));
-    if (view) {
-      for (const card of cardsOf()) root.appendChild(renderCard(card, ctx()));
-      if (!cardsOf().length) root.appendChild(el('p', { class: 'muted' }, 'No focus cards yet.'));
+  function listMessage() {
+    if (!view) {
+      return error
+        ? el('div', { class: 'view-message', 'data-tone': 'error', 'data-load-failed': true }, el('p', null, 'Couldn’t load focus cards.'))
+        : el('div', { class: 'view-message', 'data-loading': true }, el('p', null, 'Loading focus cards…'));
     }
-    renderSessions();
-    restoreDrafts(saved, submitted);
+    if (cardsOf().length || ui.newCard) return null;
+    return el('div', { class: 'view-message' },
+      el('p', { class: 'view-message-title', 'data-empty': true }, 'No focus cards yet.'),
+      el('p', null, 'A card holds a goal, its todos and the cc sessions working on it.'),
+      listen(el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-new-empty': true }, icon('plus'), 'New card'), 'click', () => actions.newCard()));
   }
 
-  async function refresh({ force = false, submitted = null } = {}) {
+  /**
+   * Rebuilds the card list. `submitted` is the key of the form whose change just landed: it is rebuilt fresh;
+   * every other form keeps its draft. `target` names where focus goes (lib/focus.js), only when the document
+   * had focus. A target set by a change that landed (`now` false) also yields to a draft the user went on
+   * typing in meanwhile.
+   */
+  function renderAll(submitted = null, target = null, { now = false } = {}) {
+    const hadFocus = document.hasFocus();
+    const saved = captureDrafts();
+    const focused = captureFocus(cards);
+    deferred = false;
+    clear(cards);
+    if (ui.newCard) cards.appendChild(newCardForm(actions));
+    const message = listMessage();
+    if (message) cards.appendChild(message);
+    for (const card of cardsOf()) cards.appendChild(renderCard(card, ctx()));
+    newButton.disabled = ui.newCard;
+    renderSessions();
+    applyFilter();
+    renderBanner();
+    const typing = restoreDrafts(saved, submitted);
+    if (focused && !cards.contains(document.activeElement)) restoreFocus(cards, focused);
+    if (target && hadFocus && (now || !typing)) focusTarget(root, target);
+  }
+
+  async function refresh({ force = false, submitted = null, focus = null } = {}) {
     const res = await api.getJson('api/view');
     if (stopped) return;
     if (!res.ok) {
       error = 'Code Focus backend unreachable';
-      if (force) renderAll(submitted); // the write landed: the submitted form must not stay on screen to be resent
+      if (force || !view) renderAll(submitted, focus); // the write landed: the submitted form must not stay on screen to be resent
       else renderBanner();
       return;
     }
@@ -113,13 +208,14 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     }
     const next = signature(view);
     if (force || next !== sig) {
-      if (!force && focusInForm()) { deferred = true; renderSessions(); renderBanner(); return; }
+      if (!force && focusInForm()) { deferred = true; renderSessions(); renderSummary(); renderBanner(); return; }
       sig = next;
-      renderAll(submitted);
+      renderAll(submitted, focus);
       return;
     }
     if (deferred && !focusInForm()) { renderAll(); return; }
     renderSessions();
+    renderSummary();
     renderBanner();
   }
 
@@ -129,10 +225,12 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   }
 
   // At most one change in flight; its own refresh renders even while focus sits in the submitted form.
-  // `via` is { form, closes } for a change submitted from a form, null otherwise.
+  // `via` is { form, closes, focus }: the submitting form, the ui entry it closes, and the focus target
+  // after the change (a target, or a function of the response returning one).
   async function mutate(method, path, body = {}, via = null) {
     if (pending) return { ok: false, status: 0, body: null };
     pending = true;
+    cards.setAttribute('aria-busy', 'true');
     try {
       const res = await api.send(method, path, body);
       if (!res.ok) {
@@ -142,44 +240,67 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
       }
       error = null;
       closeSubmitted(via?.closes);
-      await refresh({ force: true, submitted: via?.form ?? null });
+      const focus = typeof via?.focus === 'function' ? via.focus(res) : via?.focus ?? null;
+      await refresh({ force: true, submitted: via?.form ?? null, focus });
       return res;
     } finally {
       pending = false;
+      cards.setAttribute('aria-busy', 'false');
     }
   }
 
-  const todoPath = (id, todoId) => `api/cards/${encodeURIComponent(id)}/todos/${encodeURIComponent(todoId)}`;
+  // Where Cancel or Esc returns focus: the control that opened the form.
+  function openerOf(forms) {
+    if (forms.newCard) return T.newButton;
+    if (forms.editCard) return T.edit(forms.editCard);
+    if (forms.confirmDelete) return T.del(forms.confirmDelete);
+    if (forms.editTodo) { const [cardId, todoId] = forms.editTodo.split('\0'); return T.editTodoBtn(cardId, todoId); }
+    return null;
+  }
+  const NOW = { now: true };
+  const focusNow = (target) => { if (document.hasFocus()) focusTarget(root, target); };
+
+  const cardPath = (id) => `api/cards/${encodeURIComponent(id)}`;
+  const todoPath = (id, todoId) => `${cardPath(id)}/todos/${encodeURIComponent(todoId)}`;
 
   const actions = {
-    closeForms() { ui = NO_FORMS(); renderAll(); },
-    editCard(id) { ui = { ...NO_FORMS(), editCard: id }; renderAll(); },
-    askDelete(id) { ui = { ...NO_FORMS(), confirmDelete: id }; renderAll(); },
-    editTodo(cardId, todoId) { ui = { ...NO_FORMS(), editTodo: `${cardId}\0${todoId}` }; renderAll(); },
-    createCard: (body) => mutate('POST', 'api/cards', body, { form: formKey('data-new-card'), closes: { field: 'newCard', value: true } }),
-    updateCard: (id, body) => mutate('PATCH', `api/cards/${encodeURIComponent(id)}`, body, { form: formKey('data-edit-card', id), closes: { field: 'editCard', value: id } }),
-    deleteCard: (id) => mutate('DELETE', `api/cards/${encodeURIComponent(id)}`, {}, { form: null, closes: { field: 'confirmDelete', value: id } }),
-    addTodo: (id, body) => mutate('POST', `api/cards/${encodeURIComponent(id)}/todos`, body, { form: formKey('data-add-todo', id), closes: null }),
-    editTodoText: (id, todoId, text) => mutate('PATCH', todoPath(id, todoId), { text }, { form: formKey('data-edit-todo', todoId), closes: { field: 'editTodo', value: `${id}\0${todoId}` } }),
-    tickTodo: (id, todoId, done) => mutate('PATCH', todoPath(id, todoId), { done }),
-    deleteTodo: (id, todoId) => mutate('DELETE', todoPath(id, todoId)),
+    closeForms() { const opener = openerOf(ui); ui = NO_FORMS(); renderAll(null, opener, NOW); },
+    newCard() { ui = { ...NO_FORMS(), newCard: true }; renderAll(null, T.newCardTitle, NOW); },
+    editCard(id) { collapsed.delete(id); ui = { ...NO_FORMS(), editCard: id }; renderAll(null, T.editTitle(id), NOW); },
+    askDelete(id) { ui = { ...NO_FORMS(), confirmDelete: id }; renderAll(null, T.confirmCancel(id), NOW); },
+    editTodo(cardId, todoId) { ui = { ...NO_FORMS(), editTodo: `${cardId}\0${todoId}` }; renderAll(null, T.editTodoText(cardId, todoId), NOW); },
+    toggleCard(id) { if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id); renderAll(null, T.toggle(id), NOW); },
+    toggleGroup(cardId, group) { const k = foldKey(cardId, group); if (folded.has(k)) folded.delete(k); else folded.add(k); renderSessions(); },
+    clearFilter() { filterInput.value = ''; query = ''; applyFilter(); focusNow(T.filter); },
+    createCard: (body) => mutate('POST', 'api/cards', body, {
+      form: formKey('data-new-card'), closes: { field: 'newCard', value: true },
+      focus: (res) => (res.body?.id ? T.toggle(res.body.id) : T.newButton),
+    }),
+    updateCard: (id, body) => mutate('PATCH', cardPath(id), body, { form: formKey('data-edit-card', id), closes: { field: 'editCard', value: id }, focus: T.edit(id) }),
+    deleteCard: (id) => mutate('DELETE', cardPath(id), {}, { form: null, closes: { field: 'confirmDelete', value: id }, focus: T.newButton }),
+    addTodo: (id, body) => mutate('POST', `${cardPath(id)}/todos`, body, { form: formKey('data-add-todo', id), closes: null, focus: T.addTodo(id) }),
+    editTodoText: (id, todoId, text) => mutate('PATCH', todoPath(id, todoId), { text }, { form: formKey('data-edit-todo', todoId), closes: { field: 'editTodo', value: `${id}\0${todoId}` }, focus: T.editTodoBtn(id, todoId) }),
+    tickTodo: (id, todoId, done) => mutate('PATCH', todoPath(id, todoId), { done }, { focus: T.tick(id, todoId) }),
+    deleteTodo: (id, todoId) => mutate('DELETE', todoPath(id, todoId), {}, { focus: T.addTodo(id) }),
     async openPicker(cardId) {
-      picker = { cardId, data: null };
+      picker = { cardId, data: null, query: '' };
       renderSessions();
+      focusNow(T.pickerFilter(cardId));
       const p = await api.getJson('api/picker');
       if (picker?.cardId === cardId) {
-        picker = { cardId, data: p.ok ? p.body : { cc: { ok: false, error: 'backend unreachable' }, groups: [] } };
+        picker = { ...picker, data: p.ok ? p.body : { cc: { ok: false, error: 'backend unreachable' }, groups: [] } };
         renderSessions();
       }
     },
-    closePicker() { picker = null; renderSessions(); },
+    setPickerQuery(q) { if (picker) picker = { ...picker, query: q }; },
+    closePicker() { const cardId = picker?.cardId; picker = null; renderSessions(); if (cardId) focusNow(T.attach(cardId)); },
     async attach(cardId, sessionId) {
-      const res = await mutate('POST', `api/cards/${encodeURIComponent(cardId)}/sessions`, { sessionId });
+      const res = await mutate('POST', `${cardPath(cardId)}/sessions`, { sessionId }, { focus: T.attach(cardId) });
       if (res.ok) { picker = null; renderSessions(); }
     },
     async detach(cardId, sessionId) {
       refusals.delete(`${cardId}\0${sessionId}`);
-      await mutate('DELETE', `api/cards/${encodeURIComponent(cardId)}/sessions/${encodeURIComponent(sessionId)}`);
+      await mutate('DELETE', `${cardPath(cardId)}/sessions/${encodeURIComponent(sessionId)}`, {}, { focus: T.attach(cardId) });
     },
     async open(cardId, sessionId) {
       let result;

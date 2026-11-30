@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EVIL } from '../../tests/helpers/fixtures.mjs';
-import { browser, startSeededCc, bootPlugin, seedCards, bridgeStub as stub } from './seed.mjs';
+import { browser, startSeededCc, bootPlugin, bootCcDown, seedCards, bridgeStub as stub } from './seed.mjs';
+import { POLL_MS } from '../../public/app.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shots = path.join(here, 'screenshots');
@@ -14,6 +15,7 @@ const { withPage } = browser;
 
 const fake = await startSeededCc();
 const srv = await bootPlugin(fake.url, { silent: false });
+const extra = [];
 const errors = [];
 const hostUrl = /pluginBridge|pluginTheme|MIME type|Failed to load resource/;
 const watch = (page) => {
@@ -24,8 +26,75 @@ async function noOverflow(page, where) {
   const { scroll, inner } = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
   assert.ok(scroll <= inner, `${where}: page is ${scroll}px wide in a ${inner}px viewport`);
 }
+async function shootBoth(page, name) {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => !document.documentElement.classList.contains('dark'));
+  await page.waitForTimeout(250); // let the theme transitions finish
+  await page.screenshot({ path: path.join(shots, `${name}-light.png`), fullPage: true });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => document.documentElement.classList.contains('dark'));
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(shots, `${name}-dark.png`), fullPage: true });
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+const visibleCards = (page) => page.$$eval('[data-card]', (n) => n.filter((x) => !x.hidden).length);
+
+// The overhaul's states, each checked for horizontal overflow and screenshot in both themes at `w`.
+async function newStates(page, w, card, long) {
+  const main = `[data-card="${card.id}"]`;
+  const lng = `[data-card="${long.id}"]`;
+  for (const t of await page.locator('[data-toggle]').all()) await t.click();
+  assert.equal(await page.locator('.card-body:not([hidden])').count(), 0, 'every card collapsed');
+  assert.equal((await page.textContent(`${main} [data-badge="waiting"]`)).trim(), '2 waiting', 'a folded card still shows who waits');
+  const todos = (await (await fetch(`${srv.url}/api/view`)).json()).cards.find((c) => c.id === card.id).todos;
+  assert.equal((await page.textContent(`${main} [data-badge="todos"]`)).trim(), `${todos.filter((t) => t.done).length}/${todos.length}`, 'and its todo progress');
+  await noOverflow(page, `${w} collapsed`);
+  await shootBoth(page, `${w}-collapsed`);
+  for (const t of await page.locator('[data-toggle]').all()) await t.click();
+
+  await page.fill('[data-filter]', 'billing');
+  assert.equal(await visibleCards(page), 1, 'the filter keeps only the billing card');
+  await noOverflow(page, `${w} filtered`);
+  await shootBoth(page, `${w}-filtered`);
+  await page.fill('[data-filter]', 'zzzz-no-such-card');
+  await page.waitForSelector('[data-clear-filter]');
+  await noOverflow(page, `${w} no match`);
+  await shootBoth(page, `${w}-no-match`);
+  await page.click('[data-clear-filter]');
+  assert.equal(await visibleCards(page), 2);
+
+  await page.click(`${lng} [data-edit]`);
+  await page.waitForSelector('[data-edit-card]');
+  await noOverflow(page, `${w} edit card`);
+  await shootBoth(page, `${w}-edit-card`);
+  await page.press('[data-edit-card] [name=title]', 'Escape');
+  assert.equal(await page.locator('[data-edit-card]').count(), 0, 'Esc closes the edit form');
+
+  await page.click(`${main} [data-delete]`);
+  await page.waitForSelector('[data-confirm-delete]');
+  await noOverflow(page, `${w} confirm delete`);
+  await shootBoth(page, `${w}-confirm-delete`);
+  await page.click('[data-confirm-delete] [data-cancel]');
+
+  await page.click(`${lng} [data-edit-todo-btn]`);
+  await page.waitForSelector('[data-edit-todo]');
+  await noOverflow(page, `${w} edit todo`);
+  await shootBoth(page, `${w}-edit-todo`);
+  await page.press('[data-edit-todo] [name=text]', 'Escape');
+
+  await page.click(`${main} [data-attach]`);
+  await page.waitForSelector('[data-pick]');
+  await page.fill('[data-picker-filter]', 'billing');
+  assert.equal(await page.locator('[data-pick]:visible').count(), 1, 'the picker filter narrows the entries');
+  await noOverflow(page, `${w} picker filtered`);
+  await shootBoth(page, `${w}-picker-filtered`);
+  await page.press('[data-picker-filter]', 'Escape');
+  assert.equal(await page.locator('[data-picker]').count(), 0, 'Esc closes the picker');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-attach')), card.id, 'focus returns to Attach');
+}
+
 try {
-  const { card } = await seedCards(srv.url);
+  const { card, long } = await seedCards(srv.url);
   fake.settle();
 
   await withPage(async (page) => {
@@ -33,8 +102,8 @@ try {
     await page.addInitScript(stub);
     await page.goto(srv.url);
     await page.waitForSelector('[data-card] [data-group]');
-    const heads = await page.$$eval(`[data-card="${card.id}"] > [data-sessions] > section > h3`, (n) => n.map((x) => x.textContent));
-    assert.deepEqual(heads, ['Waiting on you (2)', 'Running (4)', 'Finished (2)', 'Inactive (3)']);
+    const heads = await page.$$eval(`[data-card="${card.id}"] [data-sessions] [data-group] > h3`, (n) => n.map((x) => x.textContent));
+    assert.deepEqual(heads, ['Waiting on you (2)', 'Running (4)', 'Finished (2 · 1 new)', 'Inactive (3)']);
     assert.equal(await page.locator(`[data-card="${card.id}"] [data-session-row]`).count(), 11);
     assert.equal(await page.textContent(`[data-session-row="f-evil"] .label`), EVIL[0], 'the hostile label is literal text');
     assert.equal(await page.locator('[data-card] img').count(), 0);
@@ -70,6 +139,33 @@ try {
     assert.equal(await page.locator('[data-pick="f-run"][disabled]').count(), 1);
     await noOverflow(page, 'wide with picker');
     await page.screenshot({ path: path.join(shots, '04-picker.png'), fullPage: true });
+    await page.click('[data-close-picker]');
+
+    await newStates(page, 900, card, long);
+
+    // Keyboard only: Tab to a session row; a poll rebuilds the rows and focus stays on it.
+    await page.click('[data-filter]');
+    let tabs = 0;
+    while (!await page.evaluate(() => document.activeElement?.hasAttribute('data-session-row'))) {
+      assert.ok((tabs += 1) < 80, 'Tab reaches a session row');
+      await page.keyboard.press('Tab');
+    }
+    const focused = await page.evaluate(() => document.activeElement.getAttribute('data-session-row'));
+    const before = await page.evaluate(() => { window.__row = document.activeElement; return true; });
+    assert.ok(before);
+    await page.waitForTimeout(POLL_MS + 500);
+    assert.equal(await page.evaluate(() => document.activeElement !== window.__row), true, 'the row node was rebuilt by the poll');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-session-row')), focused, 'focus is still on the same session row');
+
+    // Two todos in a row from the keyboard: focus stays in the add input.
+    const add = `[data-card="${card.id}"] [data-add-todo] [name=text]`;
+    await page.click(add);
+    await page.keyboard.type('Keyboard todo one');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.todo:has-text("Keyboard todo one")');
+    await page.keyboard.type('Keyboard todo two');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.todo:has-text("Keyboard todo two")');
   }, { viewport: { width: 900, height: 1100 } });
 
   // Narrow: long unbroken text must wrap, never widen the page.
@@ -84,7 +180,34 @@ try {
     await page.waitForSelector('[data-pick]');
     await noOverflow(page, 'narrow with picker');
     await page.screenshot({ path: path.join(shots, '07-narrow-picker.png'), fullPage: true });
+    await page.click('[data-close-picker]');
+    await newStates(page, 380, card, long);
   }, { viewport: { width: 380, height: 900 } });
+
+  // Empty: a fresh server with no cards.
+  const empty = await bootPlugin(fake.url);
+  extra.push(empty);
+  // cc unreachable: attachments exist, cc is gone.
+  const down = await bootCcDown();
+  extra.push(down);
+  for (const width of [900, 380]) {
+    await withPage(async (page) => {
+      watch(page);
+      await page.addInitScript(stub);
+      await page.goto(empty.url);
+      await page.waitForSelector('[data-empty]');
+      assert.equal(await page.locator('[data-new-empty]').count(), 1);
+      await noOverflow(page, `${width} empty`);
+      await shootBoth(page, `${width}-empty`);
+      await page.goto(down.url);
+      await page.waitForFunction(() => /^cc unreachable: /.test(document.querySelector('[data-banner]')?.textContent ?? ''));
+      assert.equal(await page.getAttribute('[data-banner]', 'data-tone'), 'warning');
+      assert.equal(await page.locator('[data-attach]:not([disabled])').count(), 0, 'Attach is disabled while cc is down');
+      assert.ok(await page.locator('[data-plain-sessions]').count() > 0);
+      await noOverflow(page, `${width} cc down`);
+      await shootBoth(page, `${width}-cc-down`);
+    }, { viewport: { width, height: 900 } });
+  }
 
   // Standalone: no bridge stub, rows are display-only.
   await withPage(async (page) => {
@@ -106,10 +229,10 @@ try {
     await page.click('[data-new]');
     await page.fill('[data-new-card] [name=title]', 'Created from the UI');
     await page.dblclick('[data-new-card] button[type=submit]');
-    await page.waitForSelector('h2:text("Created from the UI")', { timeout: 2000 });
+    await page.waitForSelector('h2:has-text("Created from the UI")', { timeout: 2000 });
     assert.equal(await page.locator('[data-new-card]').count(), 0, 'the form closed');
     assert.equal(await count(), before + 1, 'one card was created');
-    const added = page.locator('[data-card]', { has: page.locator('h2:text("Created from the UI")' ) });
+    const added = page.locator('[data-card]', { has: page.locator('h2:has-text("Created from the UI")' ) });
     await added.locator('[data-add-todo] [name=text]').fill('First todo');
     await added.locator('[data-add-todo] [name=text]').press('Enter');
     await page.waitForSelector('.todo:has-text("First todo")', { timeout: 2000 });
@@ -119,6 +242,7 @@ try {
   assert.deepEqual(errors, [], `unexpected page errors:\n${errors.join('\n')}`);
   console.log('harness: golden path passed');
 } finally {
+  await Promise.all(extra.map((x) => x.close()));
   await srv.close();
   await fake.close();
 }
