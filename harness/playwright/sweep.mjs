@@ -35,6 +35,21 @@ const STATES = {
   // New-UI-only states: skipped when the hook does not exist.
   collapsed: { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-toggle]').count()) return false; for (const t of await p.locator('[data-toggle]').all()) await t.click(); } },
   filtered: { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-filter]').count()) return false; await p.fill('[data-filter]', 'billing'); } },
+  // Presses the last card's grip and holds the mouse over the first card, so the drop indicator and the dimmed card show.
+  dragging: {
+    srv: main,
+    drive: async (p) => {
+      await ready(p);
+      if (!await p.locator('[data-move]').count()) return false;
+      for (const t of await p.locator('[data-toggle]').all()) await t.click();
+      const grip = await p.locator('[data-card]').last().locator('[data-move]').boundingBox();
+      const first = await p.locator('[data-card]').first().boundingBox();
+      await p.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(grip.x + grip.width / 2, first.y + 6, { steps: 10 });
+      await p.waitForSelector('[data-drop]');
+    },
+  },
   'picker-filtered': { srv: main, drive: async (p) => { await ready(p); await clickFirst(p, '[data-attach]'); await p.waitForSelector('[data-pick]'); if (!await p.locator('[data-picker-filter]').count()) return false; await p.fill('[data-picker-filter]', 'billing'); } },
   'no-match': { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-filter]').count()) return false; await p.fill('[data-filter]', 'zzzz-no-such-card'); } },
 };
