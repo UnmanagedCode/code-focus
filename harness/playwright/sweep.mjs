@@ -44,13 +44,9 @@ async function shoot(ctx, state, variant, theme, embedded) {
   try {
     if (def.bridge !== false) await page.addInitScript(bridgeStub);
     if (embedded) {
-      // Embedded in cc: the bridge owns the theme (data-cc-theme + .dark) and sets the session column width.
-      await page.addInitScript(([t, w]) => {
-        const root = document.documentElement;
-        root.setAttribute('data-cc-theme', t);
-        root.classList.toggle('dark', t === 'dark');
-        root.style.setProperty('--cc-session-width', w);
-      }, [theme, EMBEDDED_WIDTH]);
+      // Embedded in cc, the bridge (the page's first, blocking head script) owns the theme and the column width.
+      const js = `(() => { const r = document.documentElement; r.setAttribute('data-cc-theme', ${JSON.stringify(theme)}); r.classList.toggle('dark', ${theme === 'dark'}); r.style.setProperty('--cc-session-width', '${EMBEDDED_WIDTH}'); })();`;
+      await page.route('**/pluginBridge.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: js }));
     }
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(def.srv.url);
