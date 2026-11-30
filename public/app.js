@@ -310,6 +310,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
         if (refusal && !error) { error = refusal; renderBanner(); }
         return;
       }
+      if (error) return; // the view read failed: the list still shows the old order, so there is no position to announce
       const at = cardsOf().findIndex((c) => c.id === id);
       announce.textContent = `Moved to position ${at + 1} of ${cardsOf().length}`;
     },

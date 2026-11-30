@@ -260,3 +260,102 @@ test('card text never reaches the grip: a hostile title appears in no [data-move
     }
   }
 });
+
+const dragOverFirst = (s, id = 'C') => {
+  layout(s);
+  const g = grip(s, id);
+  pointer(s, g, 'pointerdown', 350);
+  pointer(s, g, 'pointermove', 250);
+  pointer(s, g, 'pointermove', 140);
+  return g;
+};
+
+test('lostpointercapture mid-drag cleans up and sends nothing, even when the pointer is released afterwards', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  const g = dragOverFirst(s);
+  assert.equal(q(s, '[data-card="A"]').getAttribute('data-drop'), 'before');
+  pointer(s, g, 'lostpointercapture', 140);
+  assert.equal(qa(s, '[data-drop], [data-dragging]').length, 0, 'indicator and dimming cleared at once');
+  pointer(s, g, 'pointerup', 140);
+  await flush();
+  assert.deepEqual(s.sent, []);
+  assert.deepEqual(order(s), ['A', 'B', 'C']);
+});
+
+test('an unchanged poll after a data-changing poll mid-drag does not rebuild the list: the drag survives and its drop sends the move', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  const original = s.state.view;
+  const g = dragOverFirst(s);
+  const nodeA = q(s, '[data-card="A"]');
+  s.state.view = view([card({ id: 'A', title: 'Renamed' }), ...cardsOf('B', 'C')]);
+  await s.tick(); // deferred
+  s.state.view = original; // the signature matches the last render again
+  await s.tick();
+  assert.equal(q(s, '[data-card="A"]'), nodeA, 'no rebuild mid-drag');
+  assert.ok(g.isConnected, 'the grip being dragged is still attached');
+  assert.equal(q(s, '[data-card="C"]').hasAttribute('data-dragging'), true);
+  pointer(s, g, 'pointerup', 140);
+  await flush();
+  assert.deepEqual(s.sent, [{ method: 'POST', path: 'api/cards/C/move', body: { before: 'A' } }]);
+  assert.deepEqual(order(s), ['C', 'A', 'B']);
+});
+
+test('a drop after a deferring poll shows the move, not the deferred pre-move view, until the move\'s own view read lands', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  const g = dragOverFirst(s);
+  s.state.view = view([card({ id: 'A', title: 'Renamed' }), ...cardsOf('B', 'C')]);
+  await s.tick(); // deferred: A's new title is held back
+  const release = holdViews(s);
+  pointer(s, g, 'pointerup', 140);
+  await flush();
+  assert.deepEqual(order(s), ['C', 'A', 'B'], 'the optimistic order is not overwritten by the old view');
+  assert.equal(q(s, '[data-card="A"] h2').textContent, 'Title A', 'the deferred rebuild waits for the move\'s refresh');
+  assert.equal(s.win.document.activeElement, grip(s, 'C'));
+  release();
+  await flush();
+  assert.deepEqual(order(s), ['C', 'A', 'B']);
+  assert.equal(q(s, '[data-card="A"] h2').textContent, 'Renamed');
+});
+
+test('a pointer press on a grip while a change is in flight starts no drag', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  const release = holdViews(s);
+  key(s, 'A', 'ArrowDown');
+  await flush();
+  layout(s);
+  const g = grip(s, 'C');
+  pointer(s, g, 'pointerdown', 350);
+  pointer(s, g, 'pointermove', 250);
+  pointer(s, g, 'pointermove', 120);
+  assert.equal(qa(s, '[data-drop], [data-dragging]').length, 0);
+  pointer(s, g, 'pointerup', 120);
+  release();
+  await flush();
+  assert.equal(s.sent.length, 1);
+});
+
+test('a drop while a change started mid-drag is in flight sends nothing and does not move the card on screen', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  const g = dragOverFirst(s);
+  const release = holdViews(s);
+  key(s, 'A', 'ArrowDown'); // a key on another grip starts a change during the drag
+  await flush();
+  assert.deepEqual(order(s), ['B', 'A', 'C']);
+  pointer(s, g, 'pointerup', 140);
+  await flush();
+  assert.equal(s.sent.length, 1, 'only the key\'s move was sent');
+  assert.deepEqual(order(s), ['B', 'A', 'C'], 'the drop did not rearrange the list');
+  release();
+  await flush();
+  assert.deepEqual(order(s), ['B', 'A', 'C']);
+});
+
+test('no position is announced when the move was written but the view read failed', async () => {
+  const s = await bootCards(['A', 'B', 'C']);
+  s.state.viewOk = false;
+  key(s, 'A', 'End');
+  await flush();
+  assert.equal(s.sent.length, 1);
+  assert.equal(q(s, '[data-announce]').textContent, '');
+  assert.match(q(s, '[data-banner]').textContent, /unreachable/);
+});
