@@ -34,6 +34,7 @@ const ROUTES = [
   ['POST', /^\/api\/cards$/, (svc, _p, body) => svc.createCard(body), 201],
   ['PATCH', /^\/api\/cards\/([^/]+)$/, (svc, p, body) => svc.updateCard(p[0], body), 200],
   ['DELETE', /^\/api\/cards\/([^/]+)$/, (svc, p) => svc.deleteCard(p[0]), 204],
+  ['POST', /^\/api\/cards\/([^/]+)\/move$/, (svc, p, body) => svc.moveCard(p[0], body), 204],
   ['POST', /^\/api\/cards\/([^/]+)\/todos$/, (svc, p, body) => svc.addTodo(p[0], body), 201],
   ['PATCH', /^\/api\/cards\/([^/]+)\/todos\/([^/]+)$/, (svc, p, body) => svc.updateTodo(p[0], p[1], body), 200],
   ['DELETE', /^\/api\/cards\/([^/]+)\/todos\/([^/]+)$/, (svc, p) => svc.deleteTodo(p[0], p[1]), 204],

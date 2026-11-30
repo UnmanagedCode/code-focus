@@ -99,3 +99,45 @@ test('a malformed session id is refused (traversal, empty, spaces, over-long, no
   }
   assert.deepEqual(doc.cards[0].sessions, []);
 });
+
+const order = (doc) => doc.cards.map((c) => c.id);
+const three = () => { const doc = fresh(); const n = ids(); for (const t of 'abc') m.createCard(doc, { title: t }, n); return doc; };
+
+test("moveCard puts a card before its anchor, or at the end with before:null, keeping the others' relative order", () => {
+  const doc = three();
+  m.moveCard(doc, 'id3', { before: 'id1' });
+  assert.deepEqual(order(doc), ['id3', 'id1', 'id2']);
+  m.moveCard(doc, 'id3', { before: null });
+  assert.deepEqual(order(doc), ['id1', 'id2', 'id3']);
+  m.moveCard(doc, 'id1', { before: 'id3' });
+  assert.deepEqual(order(doc), ['id2', 'id1', 'id3']);
+  assert.deepEqual(doc.cards.map((c) => c.title), ['b', 'a', 'c'], 'cards keep their content');
+});
+
+test('moving a card to the place it already holds leaves the order unchanged', () => {
+  const doc = three();
+  m.moveCard(doc, 'id1', { before: 'id2' });
+  m.moveCard(doc, 'id3', { before: null });
+  m.moveCard(doc, 'id2', { before: 'id3' });
+  assert.deepEqual(order(doc), ['id1', 'id2', 'id3']);
+});
+
+test('moveCard refuses an unknown card (CARD_UNKNOWN), an unknown anchor (ANCHOR_UNKNOWN), itself as anchor, a missing before, an extra key or a non-string anchor (INVALID_ARGUMENT), and leaves the doc unchanged', () => {
+  const doc = three();
+  const before = JSON.stringify(doc);
+  assert.equal(code(() => m.moveCard(doc, 'zzz', { before: null })), 'CARD_UNKNOWN');
+  assert.equal(code(() => m.moveCard(doc, 'id1', { before: 'zzz' })), 'ANCHOR_UNKNOWN');
+  for (const body of [{ before: 'id1' }, {}, { before: null, extra: 1 }, { before: 5 }, { before: undefined }, null, [], 'x']) {
+    assert.equal(code(() => m.moveCard(doc, 'id1', body)), 'INVALID_ARGUMENT', JSON.stringify(body));
+  }
+  assert.equal(JSON.stringify(doc), before);
+});
+
+test('a card created after a move lands at the end', () => {
+  const doc = three();
+  m.moveCard(doc, 'id3', { before: 'id1' });
+  m.createCard(doc, { title: 'd' }, () => 'id4');
+  assert.deepEqual(order(doc), ['id3', 'id1', 'id2', 'id4']);
+  m.deleteCard(doc, 'id1');
+  assert.deepEqual(order(doc), ['id3', 'id2', 'id4'], 'a delete keeps the others\' relative order');
+});
