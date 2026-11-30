@@ -14,7 +14,11 @@
 - Per card: Edit (pencil) opens the same form in place of the head and description, with **Save**. Delete (trash) asks inline `Delete card?` with a destructive **Delete** and Cancel.
 - **Collapse**: the title is a button that folds the card to its head. A folded head still shows the badges: `n waiting` (rows in Waiting on you; hidden at 0) and todo progress `done/total` (hidden without todos). A card with anyone waiting gets a warning-tinted border. Editing a folded card unfolds it.
 - Collapse state, group folds and the filter live in page memory only: they reset on reload.
-- Cards are listed in creation order; there is no reordering or archive.
+- **Reorder**: each card head has a grip (`Move card`, left of Edit) and the list is one manual order. A new card goes at the end; deleting keeps the others' order; there is no archive.
+  - Drag the grip: after a few pixels of movement the card dims and a line marks where it would land; releasing moves it. Dropping where it already sits, Esc, or a cancelled pointer sends nothing. Near the top (under the sticky header) or bottom edge of the viewport the page scrolls by itself. Touch drags work from the grip without a long press; the rest of the page still pans.
+  - Keyboard on the focused grip: ↑/↓ move one place, Home/End move to the top/bottom. A key at an end keeps its default.
+  - The move shows at once and the server's order replaces it; a refused move (e.g. the card it was placed before was deleted elsewhere) shows the error and restores the server's order. After a move the live region announces `Moved to position N of M`.
+  - The grips are disabled while the filter has text (tooltip `Clear the filter to move cards`) and when there is one card. They are absent while a card is being edited or confirming a delete.
 - Page states: `Loading focus cards…` before the first view; an error message if the first view fails; an empty state explaining cards with a **New card** button.
 
 ## Todos
@@ -85,14 +89,17 @@ When `CONDUCTOR_URL` is unset or cc is unreachable, the banner says so (warning 
 | picker | Esc | close; focus returns to Attach |
 | header filter | Esc | clear the filter |
 | card title | Enter/Space | collapse/expand |
+| card grip | ↑ / ↓ | move the card one place up / down |
+| card grip | Home / End | move the card to the top / bottom |
+| card grip, mid-drag | Esc | cancel the drag |
 | group heading | Enter/Space | fold/unfold the group |
 | anywhere | Tab | row actions are revealed on focus |
 
-Focus follows the work: Edit focuses the title field, Delete the confirm's Cancel, adding a todo keeps focus in the add field, ticking keeps it on the checkbox, Detach moves it to Attach, a new card's title button gets it after Create. A poll never moves focus, and focus is only moved while the page's document has focus.
+Focus follows the work: Edit focuses the title field, Delete the confirm's Cancel, adding a todo keeps focus in the add field, ticking keeps it on the checkbox, Detach moves it to Attach, a new card's title button gets it after Create, and after a move it stays on that card's grip. A poll never moves focus, and focus is only moved while the page's document has focus.
 
 ## Freshness
 
-The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form. That wait applies to background polls only: a change you make re-renders at once and closes or clears the form you submitted (and any form with the same identity, such as the same card's edit form reopened meanwhile), even if the refresh fails; every other open form keeps what you typed and, when the page has focus, your cursor. Only one change is sent at a time; clicks while one is in flight are ignored, and submit buttons look busy meanwhile. A focused session row, Detach, Attach, group heading or picker filter keeps focus through every poll.
+The page polls the plugin backend every `POLL_MS` (`public/app.js`) and refreshes right after each change. Session sections and an open picker refresh on every poll; cards and todos re-render only when their data changed, and not while focus is in a form or a card is being dragged. That wait applies to background polls only: a change you make re-renders at once and closes or clears the form you submitted (and any form with the same identity, such as the same card's edit form reopened meanwhile), even if the refresh fails; every other open form keeps what you typed and, when the page has focus, your cursor. Only one change is sent at a time; clicks while one is in flight are ignored, and submit buttons look busy meanwhile. A focused session row, Detach, Attach, group heading or picker filter keeps focus through every poll.
 
 ## Untrusted text
 
