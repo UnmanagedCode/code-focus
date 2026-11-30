@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachedGroups, pickerGroups, liveInstanceFor, GROUP_ORDER, HEADINGS } from '../../src/groups.js';
+import { attachedGroups, pickerGroups, liveInstanceFor, dotOf, GROUP_ORDER, HEADINGS } from '../../src/groups.js';
 import { inst, conductor } from '../helpers/fixtures.mjs';
 
 const att = (...sids) => sids.map((sessionId) => ({ sessionId, label: `stored ${sessionId}` }));
@@ -87,4 +87,41 @@ test('only a Finished row is unread (bold): a waiting or running row with unread
   const expected = { w: false, r: false, f: true };
   assert.deepEqual(unread(attachedGroups(att('w', 'r', 'f'), list, new Map())), expected);
   assert.deepEqual(unread(pickerGroups(list)), expected);
+});
+
+test('dotOf follows cc\'s dotState: status defaults to offline, waiting needs idle, needsYou needs a live status', () => {
+  const cases = [
+    [{ status: 'idle', awaitingWake: true }, { status: 'idle', waiting: 'worker', needsYou: false }],
+    [{ status: 'idle', waitingOnJob: true }, { status: 'idle', waiting: 'job', needsYou: false }],
+    [{ status: 'idle', awaitingWake: true, waitingOnJob: true }, { status: 'idle', waiting: 'worker', needsYou: false }],
+    [{ status: 'turn', awaitingWake: true }, { status: 'turn', waiting: null, needsYou: false }],
+    [{ status: 'turn', awaitingUser: 'plan' }, { status: 'turn', waiting: null, needsYou: true }],
+    [{ status: 'exited', awaitingUser: 'question' }, { status: 'exited', waiting: null, needsYou: false }],
+    [{ status: 'crashed', awaitingUser: 'question' }, { status: 'crashed', waiting: null, needsYou: false }],
+    [{ status: null, awaitingUser: 'question' }, { status: 'offline', waiting: null, needsYou: false }],
+    [{}, { status: 'offline', waiting: null, needsYou: false }],
+  ];
+  for (const [input, want] of cases) assert.deepEqual(dotOf(input), want, JSON.stringify(input));
+});
+
+test('every row carries a dot: live rows from their run state (displayStatus first), listed dead ones exited/crashed, unlisted ones offline', () => {
+  const list = [
+    inst({ sessionId: 'w', awaitingUser: 'plan', status: 'turn' }),
+    inst({ sessionId: 'j', waitingOnJob: true }),
+    inst({ sessionId: 'd', status: 'idle', displayStatus: 'turn' }),
+    inst({ sessionId: 'x', status: 'exited' }),
+    inst({ sessionId: 'c', status: 'crashed' }),
+  ];
+  const rows = Object.fromEntries(attachedGroups(att('w', 'j', 'd', 'x', 'c', 'gone'), list, new Map([['gone', 'ended']])).flatMap((g) => g.rows.map((r) => [r.sessionId, r.dot])));
+  assert.deepEqual(rows, {
+    w: { status: 'turn', waiting: null, needsYou: true },
+    j: { status: 'idle', waiting: 'job', needsYou: false },
+    d: { status: 'turn', waiting: null, needsYou: false },
+    x: { status: 'exited', waiting: null, needsYou: false },
+    c: { status: 'crashed', waiting: null, needsYou: false },
+    gone: { status: 'offline', waiting: null, needsYou: false },
+  });
+  const picker = pickerGroups(list).flatMap((g) => g.rows);
+  assert.ok(picker.length > 0);
+  for (const r of picker) assert.deepEqual(r.dot, rows[r.sessionId], r.sessionId);
 });

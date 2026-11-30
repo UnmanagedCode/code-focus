@@ -62,6 +62,7 @@ test('every route returns its documented status and shape', async (t) => {
   assert.equal(view.cards[0].todos[0].done, true, 'a ticked todo stays in the view');
   assert.equal(view.cards[0].groups[0].key, 'running');
   assert.equal(view.cards[0].groups[0].rows[0].sessionId, 'live1');
+  assert.deepEqual(view.cards[0].groups[0].rows[0].dot, { status: 'turn', waiting: null, needsYou: false }, 'view rows carry the status dot');
   const picker = (await api.call('GET', '/api/picker')).json;
   assert.deepEqual([picker.cc.ok, picker.groups[0].rows[0].sessionId], [true, 'live1']);
   assert.equal((await api.call('DELETE', `/api/cards/${id}/sessions/live1`, {})).status, 204);

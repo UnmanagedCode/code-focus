@@ -1,5 +1,5 @@
 // Code Focus grouping: the sidebar top pane's groups plus Inactive.
-import { STRIP_ORDER, STRIP_HEADS, isLiveStatus, stripGroupOf, entryReason, runLabel, topLevelEntries, entryOf } from './ccMirror.js';
+import { STRIP_ORDER, STRIP_HEADS, isLiveStatus, stripGroupOf, entryReason, runLabel, topLevelEntries, entryOf, waitingOn } from './ccMirror.js';
 
 export const GROUP_ORDER = [...STRIP_ORDER, 'inactive'];
 export const HEADINGS = { ...STRIP_HEADS, inactive: 'Inactive' };
@@ -15,11 +15,20 @@ export function liveInstanceFor(sid, instances) {
   return dead ? { inst: dead, live: false } : null;
 }
 
+/**
+ * A row's status dot, in cc's dot vocabulary. Port of web/src/features/sidebar/derive.ts dotState,
+ * kept outside ccMirror.js; no gated parity test covers it.
+ */
+export function dotOf({ status, awaitingWake, waitingOnJob, awaitingUser } = {}) {
+  const s = status ?? 'offline';
+  return { status: s, waiting: waitingOn(s, awaitingWake, waitingOnJob), needsYou: !!awaitingUser && s !== 'offline' && isLiveStatus(s) };
+}
+
 function liveRow(entry) {
   const group = stripGroupOf(entry);
   // cc reads an unseen turn end in Finished only (Strip.tsx unreadOf).
   const unread = group === 'finished' && entry.unread;
-  return { group, row: { sessionId: entry.sessionId, label: entry.label, reason: entryReason(entry, group, unread), unread } };
+  return { group, row: { sessionId: entry.sessionId, label: entry.label, reason: entryReason(entry, group, unread), unread, dot: dotOf(entry) } };
 }
 
 function assemble(buckets) {
@@ -54,12 +63,12 @@ export function attachedGroups(attachments, instances, reasons) {
     }
     const found = liveInstanceFor(att.sessionId, instances);
     if (found && !found.live) {
-      inactive.push({ sessionId: att.sessionId, label: found.inst.displayLabel ?? att.label, reason: runLabel(found.inst.status), unread: false });
+      inactive.push({ sessionId: att.sessionId, label: found.inst.displayLabel ?? att.label, reason: runLabel(found.inst.status), unread: false, dot: dotOf({ status: found.inst.status }) });
     } else if (found) {
       // live, but outside the top pane (a conducted worker, or a sessionless row)
       live.push({ ...liveRow(entryOf(found.inst, false)), idx: Infinity, attachIndex });
     } else {
-      inactive.push({ sessionId: att.sessionId, label: att.label, reason: reasons.get(att.sessionId), unread: false });
+      inactive.push({ sessionId: att.sessionId, label: att.label, reason: reasons.get(att.sessionId), unread: false, dot: dotOf({}) });
     }
   });
   live.sort((a, b) => a.idx - b.idx || a.attachIndex - b.attachIndex);
