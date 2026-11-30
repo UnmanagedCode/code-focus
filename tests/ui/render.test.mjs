@@ -794,3 +794,167 @@ test('dom.icon builds an aria-hidden svg of allowlisted shapes only and throws o
     }
   }
 });
+
+// ── Review round 1: focus targets, poll deferral, folds, summary, cc-down text, picker counts, search clear, strip scroll ──
+
+test('focus targets after a landed change: Create focuses the new card’s title toggle, Save focuses Edit', async () => {
+  const s = await boot({
+    view: view([card()]),
+    send: async (method) => {
+      if (method === 'POST') { s.state.view = view([card(), card({ id: 'n1', title: 'New one' })]); return { ok: true, status: 201, body: { id: 'n1' } }; }
+      return { ok: true, status: 200, body: {} };
+    },
+  });
+  q(s, '[data-new]').click();
+  q(s, '[data-new-card] [name=title]').value = 'New one';
+  submitEvent(s, q(s, '[data-new-card]'));
+  await flush();
+  assert.ok(active(s) === q(s, '[data-toggle="n1"]'), 'createCard → the new card’s [data-toggle]');
+  q(s, '[data-edit="c1"]').click();
+  submitEvent(s, q(s, '[data-edit-card]'));
+  await flush();
+  assert.ok(active(s) === q(s, '[data-edit="c1"]'), 'updateCard → [data-edit]');
+});
+
+test('focus targets: a card toggle keeps focus, and Delete (card) lands on New card', async () => {
+  const s = await boot({ view: view([card(), card({ id: 'c2' })]), send: async () => { s.state.view = view([card({ id: 'c2' })]); return { ok: true, status: 204, body: null }; } });
+  q(s, '[data-toggle="c1"]').click();
+  assert.ok(active(s) === q(s, '[data-toggle="c1"]'), 'toggleCard → [data-toggle]');
+  q(s, '[data-delete="c1"]').click();
+  q(s, '[data-confirm-yes]').click();
+  await flush();
+  assert.ok(active(s) === q(s, '[data-new]'), 'deleteCard → [data-new]');
+});
+
+test('focus targets: saving a todo’s text focuses its Edit button; deleting a todo focuses the add field', async () => {
+  const todo = (text) => ({ id: 't', text, done: false });
+  const s = await boot({
+    view: view([card({ todos: [todo('Old'), { id: 'u', text: 'Other', done: false }] })]),
+    send: async (method) => {
+      s.state.view = method === 'DELETE' ? view([card({ todos: [todo('New')] })]) : view([card({ todos: [todo('New'), { id: 'u', text: 'Other', done: false }] })]);
+      return { ok: true, status: 200, body: {} };
+    },
+  });
+  q(s, '[data-edit-todo-btn="t"]').click();
+  q(s, '[data-edit-todo="t"] [name=text]').value = 'New';
+  submitEvent(s, q(s, '[data-edit-todo="t"]'));
+  await flush();
+  assert.ok(active(s) === q(s, '[data-edit-todo-btn="t"]'), 'editTodoText → [data-edit-todo-btn]');
+  q(s, '[data-delete-todo="u"]').click();
+  await flush();
+  assert.ok(active(s) === q(s, '[data-add-todo="c1"] [name=text]'), 'deleteTodo → the add field');
+});
+
+test('focus target: attaching from the picker focuses Attach once the picker closes', async () => {
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('n', 'N')] }] };
+  const s = await boot({ view: view([card()]), picker: pk });
+  q(s, '[data-attach]').click();
+  await flush();
+  q(s, '[data-pick="n"]').focus();
+  q(s, '[data-pick="n"]').click();
+  await flush();
+  assert.ok(!q(s, '[data-picker]'));
+  assert.ok(active(s) === q(s, '[data-attach="c1"]'), 'attach → [data-attach]');
+});
+
+test('poll deferral: with focus in a form a changed view does not rebuild the card list; once focus leaves, the next poll does', async () => {
+  const s = await boot({ view: view([card({ title: 'Old' }), card({ id: 'c2', title: 'Two' })]) });
+  q(s, '[data-edit="c1"]').click();
+  const input = q(s, '[data-edit-card] [name=title]');
+  input.focus();
+  const node = q(s, '[data-card="c2"]');
+  s.state.view = view([card({ title: 'Old' }), card({ id: 'c2', title: 'Two changed' })]);
+  await s.tick();
+  assert.ok(q(s, '[data-card="c2"]') === node, 'the card list was not rebuilt');
+  assert.equal(q(s, '[data-card="c2"] h2').textContent, 'Two');
+  input.blur();
+  await s.tick();
+  assert.ok(q(s, '[data-card="c2"]') !== node, 'rebuilt once focus left the form');
+  assert.equal(q(s, '[data-card="c2"] h2').textContent, 'Two changed');
+});
+
+test('a folded group stays folded when a form is opened and cancelled', async () => {
+  const s = await boot({ view: view([card({ groups: [{ key: 'running', heading: 'Running', rows: [row('r', 'R')] }] })]) });
+  q(s, '[data-group-toggle="running"]').click();
+  q(s, '[data-edit="c1"]').click();
+  q(s, '[data-edit-card] [data-cancel]').click();
+  assert.equal(q(s, '[data-group="running"] ul').hidden, true);
+  assert.equal(q(s, '[data-group-toggle="running"]').getAttribute('aria-expanded'), 'false');
+});
+
+test('the summary counts a waiting session once even when it sits on two cards', async () => {
+  const s = await boot({ view: view([card({ groups: [waitingGroup(row('w', 'W'))] }), card({ id: 'c2', groups: [waitingGroup(row('w', 'W'), row('v', 'V'))] })]) });
+  assert.equal(q(s, '[data-summary]').textContent, '2 cards · 2 waiting on you');
+});
+
+test('the cc-down text carries the "cc unreachable" prefix once, in the banner and in the picker', async () => {
+  const s = await boot({ view: view([card({ groups: null })], { ok: false, error: 'cc unreachable: fetch failed' }), picker: { cc: { ok: false, error: 'cc unreachable: fetch failed' }, groups: [] } });
+  assert.equal(q(s, '[data-banner]').textContent, 'cc unreachable: fetch failed');
+  const other = await boot({ view: view([card()]), picker: { cc: { ok: false, error: 'CONDUCTOR_URL is not set' }, groups: [] } });
+  q(other, '[data-attach]').click();
+  await flush();
+  assert.equal(q(other, '[data-picker] [data-banner]').textContent, 'cc unreachable: CONDUCTOR_URL is not set');
+  other.state.picker = { cc: { ok: false, error: 'cc unreachable: fetch failed' }, groups: [] };
+  await other.tick();
+  assert.equal(q(other, '[data-picker] [data-banner]').textContent, 'cc unreachable: fetch failed');
+});
+
+test('picker group headings count the visible rows out of the total while filtering, and the total otherwise', async () => {
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')] }, { key: 'finished', heading: 'Finished', rows: [row('d', 'Delta', 'turn ended')] }] };
+  const s = await boot({ view: view([card()]), picker: pk });
+  q(s, '[data-attach]').click();
+  await flush();
+  const heads = () => qa(s, '[data-picker] [data-group]').filter((g) => !g.hidden).map((g) => g.querySelector('.group-head').textContent);
+  assert.deepEqual(heads(), ['Running (3)', 'Finished (1)']);
+  typeInto(s, q(s, '[data-picker-filter]'), 'alpha');
+  assert.deepEqual(heads(), ['Running (1 of 3)']);
+  await s.tick();
+  assert.deepEqual(heads(), ['Running (1 of 3)'], 'after a rebuild too');
+  typeInto(s, q(s, '[data-picker-filter]'), '');
+  assert.deepEqual(heads(), ['Running (3)', 'Finished (1)']);
+});
+
+test('the search clear button shows only with text, empties the field, undoes the filter and returns focus, in the header and the picker', async () => {
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: [row('a', 'Alpha'), row('b', 'Beta')] }] };
+  const s = await boot({ view: view([card({ title: 'Alpha' }), card({ id: 'c2', title: 'Beta' })]), picker: pk });
+  const head = q(s, '[data-page-head] [data-clear-search]');
+  assert.equal(head.getAttribute('aria-label'), 'Clear filter');
+  assert.equal(head.hidden, true, 'hidden while empty');
+  typeInto(s, q(s, '[data-filter]'), 'alp');
+  assert.equal(head.hidden, false);
+  head.focus();
+  head.click();
+  assert.equal(q(s, '[data-filter]').value, '');
+  assert.equal(head.hidden, true);
+  assert.ok(active(s) === q(s, '[data-filter]'));
+  assert.equal(qa(s, '[data-card]').filter((n) => n.hidden).length, 0, 'the card filter is undone');
+  typeInto(s, q(s, '[data-filter]'), 'zzz');
+  q(s, '[data-clear-filter]').click();
+  assert.equal(head.hidden, true, 'Clear filter in the list hides it too');
+
+  q(s, '[data-card="c1"] [data-attach]').click();
+  await flush();
+  const pickClear = () => q(s, '[data-picker] [data-clear-search]');
+  assert.equal(pickClear().hidden, true);
+  typeInto(s, q(s, '[data-picker-filter]'), 'beta');
+  assert.equal(pickClear().hidden, false);
+  await s.tick();
+  assert.equal(pickClear().hidden, false, 'still shown after a rebuild with a query');
+  pickClear().focus(); // a real click focuses the button
+  pickClear().click();
+  assert.equal(q(s, '[data-picker-filter]').value, '');
+  assert.ok(active(s) === q(s, '[data-picker-filter]'));
+  assert.equal(qa(s, '[data-pick]').filter((b) => b.closest('li').hidden).length, 0, 'the picker filter is undone');
+  await s.tick();
+  assert.equal(q(s, '[data-picker-filter]').value, '', 'the cleared query is what the next rebuild shows');
+});
+
+test('a poll keeps the strip’s scroll position and the focused row inside it', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => row(`r${i}`, `R${i}`));
+  const s = await boot({ bridge: { openSession: async () => ({ ok: true }) }, view: view([card({ groups: [{ key: 'running', heading: 'Running', rows }] })]) });
+  q(s, '.strip').scrollTop = 120;
+  q(s, '[data-session-row="r11"]').focus();
+  await s.tick();
+  assert.equal(q(s, '.strip').scrollTop, 120);
+  assert.ok(active(s) === q(s, '[data-session-row="r11"]'));
+});

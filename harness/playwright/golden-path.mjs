@@ -86,6 +86,12 @@ async function newStates(page, w, card, long) {
   await page.waitForSelector('[data-pick]');
   await page.fill('[data-picker-filter]', 'billing');
   assert.equal(await page.locator('[data-pick]:visible').count(), 1, 'the picker filter narrows the entries');
+  const pickHeads = await page.$$eval('[data-picker] [data-group]:not([hidden]) .group-head', (n) => n.map((x) => x.textContent));
+  assert.deepEqual(pickHeads, ['Running (1 of 7)'], 'a filtered picker heading counts visible of total');
+  await page.click('[data-picker] [data-clear-search]');
+  assert.equal(await page.inputValue('[data-picker-filter]'), '', 'the clear button empties the picker filter');
+  assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-picker-filter')), true, 'and returns focus to it');
+  await page.fill('[data-picker-filter]', 'billing');
   await noOverflow(page, `${w} picker filtered`);
   await shootBoth(page, `${w}-picker-filtered`);
   await page.press('[data-picker-filter]', 'Escape');
@@ -181,6 +187,19 @@ try {
     await noOverflow(page, 'narrow with picker');
     await page.screenshot({ path: path.join(shots, '07-narrow-picker.png'), fullPage: true });
     await page.click('[data-close-picker]');
+
+    // The strip is capped (35dvh) and scrolls; a poll keeps its scroll position and a focused row inside it.
+    const strip = `[data-card="${card.id}"] .strip`;
+    assert.ok(await page.$eval(strip, (n) => n.scrollHeight > n.clientHeight), 'the main card’s strip overflows its cap at 380×900');
+    await page.$eval(strip, (n) => { n.scrollTop = n.scrollHeight; });
+    await page.focus(`${strip} [data-session-row="f-exited"]`);
+    const top = await page.$eval(strip, (n) => { window.__row = document.activeElement; return n.scrollTop; });
+    assert.ok(top > 0);
+    await page.waitForTimeout(POLL_MS + 500);
+    assert.equal(await page.evaluate(() => document.activeElement !== window.__row), true, 'the rows were rebuilt by the poll');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-session-row')), 'f-exited', 'focus stayed on the scrolled-to row');
+    assert.equal(await page.$eval(strip, (n) => n.scrollTop), top, 'the strip kept its scroll position');
+
     await newStates(page, 380, card, long);
   }, { viewport: { width: 380, height: 900 } });
 
@@ -201,6 +220,7 @@ try {
       await shootBoth(page, `${width}-empty`);
       await page.goto(down.url);
       await page.waitForFunction(() => /^cc unreachable: /.test(document.querySelector('[data-banner]')?.textContent ?? ''));
+      assert.doesNotMatch(await page.textContent('[data-banner]'), /cc unreachable: cc unreachable/, 'the prefix shows once');
       assert.equal(await page.getAttribute('[data-banner]', 'data-tone'), 'warning');
       assert.equal(await page.locator('[data-attach]:not([disabled])').count(), 0, 'Attach is disabled while cc is down');
       assert.ok(await page.locator('[data-plain-sessions]').count() > 0);

@@ -4,8 +4,8 @@
 
 - A sticky bar: the title (visually hidden when embedded, where cc's own header names the plugin), a summary line, a card filter and **New card**.
 - Summary: `N cards`, then `· M waiting on you` (distinct sessions in any card's Waiting on you group), then `· showing K` while a filter is active.
-- **Filter cards**: case-insensitive substring over each card's title, description, todo text and attached session labels. Esc clears it. With no match, the list says so and offers **Clear filter**. An open New card form is never hidden.
-- The banner sits under the bar, so it stays in view at any scroll position. Tone `error` for backend or change failures (e.g. `Code Focus backend unreachable`, a refused change's message); tone `warning` for `cc unreachable: <error>`.
+- **Filter cards**: case-insensitive substring over each card's title, description, todo text and attached session labels. Esc, or the field's `x` button (shown only while it has text; it returns focus to the field), clears it. With no match, the list says so and offers **Clear filter**. An open New card form is never hidden.
+- The banner sits under the bar, so it stays in view at any scroll position. Tone `error` for backend or change failures (e.g. `Code Focus backend unreachable`, a refused change's message); tone `warning` for cc being unavailable: `cc unreachable: <reason>`, the prefix shown once (the server's own message, e.g. `cc unreachable: fetch failed`, already carries it).
 
 ## Cards
 
@@ -25,7 +25,7 @@
 
 ## Attached sessions
 
-- The Sessions head carries **Attach**, which opens the picker right below it: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, with a **Filter sessions** field (label and reason, case-insensitive) that takes focus on open. Sessions already on this card are disabled and marked `Attached`. The picker closes after an attach, on Close, or on Esc; focus returns to Attach.
+- The Sessions head carries **Attach**, which opens the picker right below it: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, with a **Filter sessions** field (label and reason, case-insensitive; an `x` button clears it) that takes focus on open. While it filters, each group heading counts visible of total, e.g. `Running (1 of 7)`; otherwise `Running (7)`. Sessions already on this card are disabled and marked `Attached`. The picker closes after an attach, on Close, or on Esc; focus returns to Attach.
 - Offered: live conductors and hand-spawned sessions that have a session id. Not offered: conducted workers, section leads, exited or crashed sessions.
 - A session can be attached to several cards; Detach (×, revealed on row hover or focus) removes it from one card only.
 - Attachments are never pruned automatically.
@@ -33,7 +33,7 @@
 
 ### Groups
 
-Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits). A group heading folds and unfolds its group, per card.
+Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits), capped at 35% of the viewport height and scrolling inside; a poll keeps its scroll position and any focused row in it. A group heading folds and unfolds its group, per card.
 
 | Group | Members | Row reason |
 |---|---|---|

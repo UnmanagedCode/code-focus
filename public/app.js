@@ -2,6 +2,8 @@ import { el, clear, listen, icon } from './lib/dom.js';
 import { captureFocus, restoreFocus, focusTarget } from './lib/focus.js';
 import { renderCard, newCardForm } from './render/cards.js';
 import { fillSessions, foldKey } from './render/sessions.js';
+import { ccDownText } from './render/picker.js';
+import { searchField } from './render/search.js';
 
 export const POLL_MS = 3000;
 
@@ -58,6 +60,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   // ── Header: built once, updated in place, so the filter keeps its value, focus and caret through every poll.
   const filterInput = el('input', { type: 'search', class: 'input input-sm search-input', 'data-filter': true, placeholder: 'Filter cards', 'aria-label': 'Filter cards', autocomplete: 'off' });
   const newButton = el('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-new': true }, icon('plus'), 'New card');
+  const search = searchField(filterInput, () => actions.clearFilter());
   const summary = el('p', { class: 'page-summary', 'data-summary': true });
   const banner = el('div', { 'data-banner': true, role: 'status', class: 'banner alert', hidden: true });
   const cards = el('div', { class: 'cards', 'data-cards': true, 'aria-busy': 'false' });
@@ -66,7 +69,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     el('div', { class: 'page-head-row' },
       el('div', { class: 'page-title-block' }, el('h1', { class: 'page-title' }, 'Code Focus'), summary),
       el('div', { class: 'page-actions' },
-        el('label', { class: 'search' }, icon('search', 'search-icon'), filterInput),
+        search.node,
         newButton)),
     banner));
   root.appendChild(cards);
@@ -76,7 +79,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
 
   function bannerText() {
     if (error) return error;
-    if (view && !view.cc.ok) return `cc unreachable: ${view.cc.error}`;
+    if (view && !view.cc.ok) return ccDownText(view.cc.error);
     return '';
   }
   function renderBanner() {
@@ -271,7 +274,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     editTodo(cardId, todoId) { ui = { ...NO_FORMS(), editTodo: `${cardId}\0${todoId}` }; renderAll(null, T.editTodoText(cardId, todoId), NOW); },
     toggleCard(id) { if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id); renderAll(null, T.toggle(id), NOW); },
     toggleGroup(cardId, group) { const k = foldKey(cardId, group); if (folded.has(k)) folded.delete(k); else folded.add(k); renderSessions(); },
-    clearFilter() { filterInput.value = ''; query = ''; applyFilter(); focusNow(T.filter); },
+    clearFilter() { filterInput.value = ''; search.sync(); query = ''; applyFilter(); focusNow(T.filter); },
     createCard: (body) => mutate('POST', 'api/cards', body, {
       form: formKey('data-new-card'), closes: { field: 'newCard', value: true },
       focus: (res) => (res.body?.id ? T.toggle(res.body.id) : T.newButton),

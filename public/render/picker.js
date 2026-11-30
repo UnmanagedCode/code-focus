@@ -1,8 +1,13 @@
 import { el, listen, icon } from '../lib/dom.js';
 import { rowContent, rowName, rowTitle } from './sessions.js';
+import { searchField } from './search.js';
 
-// Each picker row's session row, for filtering without re-reading the DOM text.
+// Each picker row's session row and each group section's group, for filtering without re-reading the DOM.
 const rowOf = new WeakMap();
+const groupOf = new WeakMap();
+
+/** The cc-down line: the server's error already starts with "cc unreachable" when cc did not answer. */
+export const ccDownText = (error) => (/^cc unreachable\b/i.test(error) ? error : `cc unreachable: ${error}`);
 const matches = (row, q) => !q || `${row.label}\n${row.reason ?? ''}`.toLowerCase().includes(q.toLowerCase());
 
 /** Hides the rows, groups and no-match line that the picker's filter rules out, without a rebuild. */
@@ -17,6 +22,9 @@ function applyQuery(panel, q) {
     }
     section.hidden = !inGroup;
     shown += inGroup;
+    // While filtering, a heading counts what is visible out of the group's total.
+    const g = groupOf.get(section);
+    section.querySelector('.group-head').textContent = q ? `${g.heading} (${inGroup} of ${g.rows.length})` : `${g.heading} (${g.rows.length})`;
   }
   const none = panel.querySelector('[data-picker-none]');
   if (none) none.hidden = shown > 0 || !panel.querySelector('[data-group]');
@@ -27,11 +35,11 @@ export function renderPicker(picker, card, actions) {
   const attached = new Set(card.attached.map((s) => s.sessionId));
   const body = [];
   if (!picker.data) body.push(el('p', { class: 'picker-note' }, 'Loading sessions…'));
-  else if (!picker.data.cc.ok) body.push(el('p', { 'data-banner': true, role: 'status', class: 'alert', 'data-tone': 'warning' }, `cc unreachable: ${picker.data.cc.error}`));
+  else if (!picker.data.cc.ok) body.push(el('p', { 'data-banner': true, role: 'status', class: 'alert', 'data-tone': 'warning' }, ccDownText(picker.data.cc.error)));
   else if (!picker.data.groups.length) body.push(el('p', { class: 'picker-note' }, 'No sessions in the top pane.'));
   else {
     for (const g of picker.data.groups) {
-      body.push(el('section', { 'data-group': g.key },
+      const section = el('section', { 'data-group': g.key },
         el('h4', { class: `group-head tone-${g.key}` }, `${g.heading} (${g.rows.length})`),
         el('ul', { class: 'rows' }, g.rows.map((r) => {
           const isAttached = attached.has(r.sessionId);
@@ -43,15 +51,17 @@ export function renderPicker(picker, card, actions) {
             'click', () => actions.attach(card.id, r.sessionId)));
           rowOf.set(li, r);
           return li;
-        }))));
+        })));
+      groupOf.set(section, g);
+      body.push(section);
     }
     body.push(el('p', { class: 'picker-note', 'data-picker-none': true, hidden: true }, 'No sessions match.'));
   }
-  const filter = el('input', { type: 'search', class: 'input input-sm', 'data-picker-filter': true, placeholder: 'Filter sessions', 'aria-label': 'Filter sessions', value: picker.query ?? '', autocomplete: 'off' });
+  const filter = el('input', { type: 'search', class: 'input input-sm search-input', 'data-picker-filter': true, placeholder: 'Filter sessions', 'aria-label': 'Filter sessions', value: picker.query ?? '', autocomplete: 'off' });
   const panel = el('div', { 'data-picker': card.id, class: 'picker', role: 'group', 'aria-label': 'Attach a session' },
     el('div', { class: 'picker-head' }, el('strong', null, 'Attach a session'),
       listen(el('button', { type: 'button', class: 'btn btn-ghost btn-icon-sm', 'data-close-picker': true, 'aria-label': 'Close', title: 'Close' }, icon('x')), 'click', () => actions.closePicker())),
-    filter,
+    searchField(filter, () => { actions.setPickerQuery(''); applyQuery(panel, ''); }).node,
     el('div', { class: 'picker-body' }, body));
   listen(filter, 'input', () => { actions.setPickerQuery(filter.value); applyQuery(panel, filter.value); });
   listen(panel, 'keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); actions.closePicker(); } });

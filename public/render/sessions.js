@@ -2,6 +2,7 @@ import { el, listen, clear, icon } from '../lib/dom.js';
 import { renderPicker } from './picker.js';
 
 const refusalKey = (cardId, sid) => `${cardId}\0${sid}`;
+const SCROLLERS = ['.strip', '.picker-body'];
 export const foldKey = (cardId, group) => `${cardId}\0${group}`;
 
 /**
@@ -58,6 +59,8 @@ function groupSection(card, g, ctx) {
 
 /** Fills one card's sessions section: head with Attach, the picker, then cc's Strip-style groups (a plain list when cc is down). */
 export function fillSessions(container, card, ctx) {
+  // The strip and the picker list scroll on their own; a rebuild keeps where the user scrolled them to.
+  const scrolled = SCROLLERS.map((sel) => container.querySelector(sel)?.scrollTop ?? 0);
   clear(container);
   const attach = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-attach': card.id, disabled: ctx.ccDown, title: ctx.ccDown ? 'cc is unreachable' : null }, icon('plus'), 'Attach');
   container.appendChild(el('div', { class: 'section-head' },
@@ -73,4 +76,5 @@ export function fillSessions(container, card, ctx) {
   } else {
     container.appendChild(el('p', { class: 'empty-line' }, 'No sessions attached.'));
   }
+  SCROLLERS.forEach((sel, i) => { const node = container.querySelector(sel); if (node && scrolled[i]) node.scrollTop = scrolled[i]; });
 }

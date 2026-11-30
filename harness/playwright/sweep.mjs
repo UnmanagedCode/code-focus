@@ -35,6 +35,7 @@ const STATES = {
   // New-UI-only states: skipped when the hook does not exist.
   collapsed: { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-toggle]').count()) return false; for (const t of await p.locator('[data-toggle]').all()) await t.click(); } },
   filtered: { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-filter]').count()) return false; await p.fill('[data-filter]', 'billing'); } },
+  'picker-filtered': { srv: main, drive: async (p) => { await ready(p); await clickFirst(p, '[data-attach]'); await p.waitForSelector('[data-pick]'); if (!await p.locator('[data-picker-filter]').count()) return false; await p.fill('[data-picker-filter]', 'billing'); } },
   'no-match': { srv: main, drive: async (p) => { await ready(p); if (!await p.locator('[data-filter]').count()) return false; await p.fill('[data-filter]', 'zzzz-no-such-card'); } },
 };
 
