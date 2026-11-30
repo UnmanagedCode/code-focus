@@ -8,7 +8,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "env -u PROJECTS_ROOT -u CONDUCTOR_URL -u CONDUCTOR_PLUGIN_DATA_DIR node --test --test-concurrency=1 'tests/**/*.test.mjs'",
-    "harness": "node harness/playwright/golden-path.mjs"
+    "harness": "node harness/playwright/golden-path.mjs",
+    "harness:sweep": "node harness/playwright/sweep.mjs"
   },
   "devDependencies": { "happy-dom": "*" }
 }
