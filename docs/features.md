@@ -33,7 +33,7 @@
 
 ### Groups
 
-Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits), capped at 35% of the viewport height and scrolling inside. While a card is shown, its strip and an open picker list keep their own scroll position through every poll and every change that rebuilds the cards (an edit, another client's change, a label update); a focused row keeps focus and is not scrolled back into view. A card hidden by the filter or collapsed does not keep it: its strip reopens at the top. A group heading folds and unfolds its group, per card.
+Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits), capped at 35% of the viewport height and scrolling inside. While a card is shown, its strip and an open picker list keep their own scroll position through every poll and every change that rebuilds the cards (an edit, another client's change, a label update); a focused row keeps focus and is not scrolled back into view. A card collapsed, or hidden by the filter across a rebuild, reopens its strip at the top. A group heading folds and unfolds its group, per card.
 
 | Group | Members | Row reason |
 |---|---|---|
