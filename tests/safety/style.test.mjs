@@ -34,18 +34,31 @@ function tokens(text, selector) {
 }
 const declared = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
 
-/** Every plain rule as {selector, decls: Map<prop, value[]>}; @media preludes are dropped. */
-const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => {
-  const decls = new Map();
-  for (const d of m[2].split(';')) {
-    const i = d.indexOf(':');
-    if (i < 0) continue;
-    const prop = d.slice(0, i).trim();
-    decls.set(prop, [...(decls.get(prop) ?? []), d.slice(i + 1).trim()]);
-  }
-  return { selector: m[1].trim().replace(/\s+/g, ' '), decls };
-});
-const declares = (selector, prop, value) => rules.some((r) => r.selector === selector && (r.decls.get(prop) ?? []).includes(value));
+/** Every rule as {selector, media, decls: Map<prop, value[]>}; `media` is the enclosing @media condition or null. */
+function parseRules(text, media) {
+  return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => {
+    const decls = new Map();
+    for (const d of m[2].split(';')) {
+      const i = d.indexOf(':');
+      if (i < 0) continue;
+      const prop = d.slice(0, i).trim();
+      decls.set(prop, [...(decls.get(prop) ?? []), d.slice(i + 1).trim()]);
+    }
+    return { selector: m[1].trim().replace(/\s+/g, ' '), media, decls };
+  });
+}
+const rules = [];
+let rest = outside;
+for (let at = rest.indexOf('@media'); at >= 0; at = rest.indexOf('@media')) {
+  const open = rest.indexOf('{', at);
+  const { body, end } = blockAt(rest, open);
+  rules.push(...parseRules(body, rest.slice(at + '@media'.length, open).trim()));
+  rest = rest.slice(0, at) + rest.slice(end);
+}
+rules.push(...parseRules(rest, null));
+/** Whether a rule for `selector` declares `prop: value`; with `media` (undefined: any), only inside that @media (null: outside every @media). */
+const declares = (selector, prop, value, media) => rules.some((r) => r.selector === selector && (media === undefined || r.media === media) && (r.decls.get(prop) ?? []).includes(value));
+const lastIndexOf = (selector, prop, media) => rules.findLastIndex((r) => r.selector === selector && r.media === media && r.decls.has(prop));
 
 test('the fallback palette declares the same token names for light and dark (only --radius is light-only)', () => {
   const light = tokens(fallback.body, ':root');
@@ -69,6 +82,17 @@ test('the body uses cc’s Geist font stack through --font-sans', () => {
   const sans = [...css.matchAll(/--font-sans\s*:\s*([^;]+);/g)].map((m) => m[1].trim());
   assert.equal(sans.length, 1);
   assert.match(sans[0], /^'Geist Variable'/);
+});
+
+test('the native search clear is hidden (search fields use their own clear button)', () => {
+  const sel = "input[type='search']::-webkit-search-cancel-button";
+  assert.ok(declares(sel, 'display', 'none'), 'display: none');
+  assert.ok(declares(sel, 'appearance', 'none') && declares(sel, '-webkit-appearance', 'none'), 'appearance: none');
+});
+
+test('on a coarse pointer inputs stay 16px at every width: the coarse rule follows the md rule', () => {
+  assert.ok(declares('.input', 'font-size', '1rem', '(pointer: coarse)'));
+  assert.ok(lastIndexOf('.input', 'font-size', '(pointer: coarse)') > lastIndexOf('.input', 'font-size', '(min-width: 48rem)'), 'source order lets the coarse rule win at ≥48rem');
 });
 
 test('no url() and no @import: the CSP allows neither', () => {
@@ -96,10 +120,12 @@ test('--radius-* and --font-sans equal cc’s web/src/index.css @theme inline en
   for (const [k, v] of want) assert.equal(ours.get(k), v, k);
 });
 
-// selector, property, value in style.css ↔ the cc file and class token it copies.
+// selector, property, value in style.css ↔ the cc file and class token it copies; a 6th element pins the
+// @media condition (null: outside every @media), otherwise any context counts.
 const UI = 'web/src/components/ui';
 const STRIP = 'web/src/features/sidebar/Strip.tsx';
 const ROWS = 'web/src/features/sidebar/rows.tsx';
+const FILTER = 'web/src/features/sidebar/FilterBar.tsx';
 const COPIED = [
   ['.btn', 'height', '2.25rem', `${UI}/button.tsx`, 'h-9'],
   ['.btn-sm', 'height', '2rem', `${UI}/button.tsx`, 'h-8'],
@@ -109,8 +135,15 @@ const COPIED = [
   ['.btn:disabled', 'opacity', '0.5', `${UI}/button.tsx`, 'disabled:opacity-50'],
   ['.input', 'height', '2.25rem', `${UI}/input.tsx`, 'h-9'],
   ['.input:focus-visible', 'border-color', 'var(--ring)', `${UI}/input.tsx`, 'focus-visible:border-ring'],
-  ['.input', 'font-size', '1rem', `${UI}/input.tsx`, 'text-base'],
-  ['.input', 'font-size', '0.875rem', `${UI}/input.tsx`, 'md:text-sm'],
+  ['.input', 'font-size', '1rem', `${UI}/input.tsx`, 'text-base', null],
+  ['.input', 'font-size', '0.875rem', `${UI}/input.tsx`, 'md:text-sm', '(min-width: 48rem)'],
+  ['.input', 'font-size', '1rem', 'web/src/lib/textEntry.ts', "TOUCH_FIELD_TEXT = 'pointer-coarse:text-base'", '(pointer: coarse)'],
+  ['.search-clear', 'width', '1.5rem', FILTER, 'size-6'],
+  ['.search-clear', 'border-radius', 'var(--radius-md)', FILTER, 'rounded-md'],
+  ['.search-clear', 'color', 'var(--muted-foreground)', FILTER, 'text-muted-foreground'],
+  ['.search-clear:hover', 'color', 'var(--foreground)', FILTER, 'hover:text-foreground'],
+  ['.search-clear:focus-visible', 'box-shadow', '0 0 0 2px var(--ring)', FILTER, 'focus-visible:ring-2 focus-visible:ring-ring'],
+  ['.search-clear .icon', 'width', '0.875rem', FILTER, '<XIcon className="size-3.5" />'],
   ['.dark .input', 'background', 'color-mix(in oklab, var(--input) 30%, transparent)', `${UI}/input.tsx`, 'dark:bg-input/30'],
   ['.card', 'border-radius', 'var(--radius-xl)', `${UI}/card.tsx`, 'rounded-xl'],
   ['.card', 'box-shadow', 'var(--shadow-xs)', `${UI}/card.tsx`, 'shadow-xs'],
@@ -122,7 +155,7 @@ const COPIED = [
   ['.group-head', 'font-size', '10px', STRIP, 'text-[10px] font-semibold tracking-wide uppercase'],
   ['.group-head', 'text-transform', 'uppercase', STRIP, 'text-[10px] font-semibold tracking-wide uppercase'],
   ['.row-main', 'height', '1.75rem', STRIP, 'h-7'],
-  ['.row-main', 'height', '1.5rem', STRIP, 'md:h-6'],
+  ['.row-main', 'height', '1.5rem', STRIP, 'md:h-6', '(min-width: 48rem)'],
   ['.row-main', 'font-size', '13px', STRIP, 'text-[13px]'],
   ['button.row-main:hover', 'background', 'var(--sidebar-accent)', STRIP, 'hover:bg-sidebar-accent'],
   ['.strip', 'border-radius', 'var(--radius-xl)', STRIP, 'rounded-xl'],
@@ -149,7 +182,7 @@ const COPIED = [
 ];
 
 test('each component value copied from cc is still declared here and its cc class token still exists', { skip: !run }, () => {
-  const missingHere = COPIED.filter(([sel, prop, value]) => !declares(sel, prop, value)).map((r) => r.slice(0, 3).join(' '));
+  const missingHere = COPIED.filter(([sel, prop, value, , , media]) => !declares(sel, prop, value, media)).map((r) => [...r.slice(0, 3), r[5] ?? ''].join(' ').trim());
   const missingInCc = COPIED.filter(([, , , file, token]) => !fs.readFileSync(path.join(ccRoot(), file), 'utf8').includes(token)).map((r) => `${r[3]}: ${r[4]}`);
   assert.deepEqual({ missingHere, missingInCc }, { missingHere: [], missingInCc: [] });
 });

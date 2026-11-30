@@ -37,6 +37,19 @@ async function shootBoth(page, name) {
   await page.screenshot({ path: path.join(shots, `${name}-dark.png`), fullPage: true });
   await page.emulateMedia({ colorScheme: 'light' });
 }
+// The clear x sits inside its field: right of the search icon, left of nothing but the field's edge, and clear of the text area.
+async function clearFits(page, box, where) {
+  const g = await page.$eval(box, (b) => {
+    const r = (n) => n.getBoundingClientRect();
+    const input = b.querySelector('input');
+    const pad = parseFloat(getComputedStyle(input).paddingRight);
+    return { textRight: r(input).right - pad, inputRight: r(input).right, clear: r(b.querySelector('[data-clear-search]')), icon: r(b.querySelector('.search-icon')) };
+  });
+  assert.ok(g.clear.width > 0, `${where}: the clear button is shown`);
+  assert.ok(g.icon.right < g.clear.left, `${where}: clear button clears the search icon`);
+  assert.ok(g.textRight <= g.clear.left, `${where}: clear button clears the text area`);
+  assert.ok(g.clear.right <= g.inputRight, `${where}: clear button sits inside the field`);
+}
 const visibleCards = (page) => page.$$eval('[data-card]', (n) => n.filter((x) => !x.hidden).length);
 
 // The overhaul's states, each checked for horizontal overflow and screenshot in both themes at `w`.
@@ -54,6 +67,7 @@ async function newStates(page, w, card, long) {
 
   await page.fill('[data-filter]', 'billing');
   assert.equal(await visibleCards(page), 1, 'the filter keeps only the billing card');
+  await clearFits(page, '[data-page-head] .search', `${w} header filter`);
   await noOverflow(page, `${w} filtered`);
   await shootBoth(page, `${w}-filtered`);
   await page.fill('[data-filter]', 'zzzz-no-such-card');
@@ -86,6 +100,7 @@ async function newStates(page, w, card, long) {
   await page.waitForSelector('[data-pick]');
   await page.fill('[data-picker-filter]', 'billing');
   assert.equal(await page.locator('[data-pick]:visible').count(), 1, 'the picker filter narrows the entries');
+  await clearFits(page, '[data-picker] .search', `${w} picker filter`);
   const pickHeads = await page.$$eval('[data-picker] [data-group]:not([hidden]) .group-head', (n) => n.map((x) => x.textContent));
   assert.deepEqual(pickHeads, ['Running (1 of 7)'], 'a filtered picker heading counts visible of total');
   await page.click('[data-picker] [data-clear-search]');
@@ -200,8 +215,36 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-session-row')), 'f-exited', 'focus stayed on the scrolled-to row');
     assert.equal(await page.$eval(strip, (n) => n.scrollTop), top, 'the strip kept its scroll position');
 
+    // Misaligned: focus the top row, then scroll the strip away from it. A poll must not scroll it back.
+    await page.$eval(strip, (n) => { n.scrollTop = 0; });
+    await page.focus(`${strip} [data-session-row="f-cond"]`);
+    await page.$eval(strip, (n) => { n.scrollTop = n.scrollHeight; });
+    const away = await page.$eval(strip, (n) => { window.__row = document.activeElement; return n.scrollTop; });
+    assert.ok(away > 0);
+    await page.waitForTimeout(POLL_MS + 500);
+    assert.equal(await page.evaluate(() => document.activeElement !== window.__row), true, 'the rows were rebuilt by the poll');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-session-row')), 'f-cond', 'focus stayed on the top row');
+    assert.equal(await page.$eval(strip, (n) => n.scrollTop), away, 'the poll did not scroll the focused row back into view');
+
     await newStates(page, 380, card, long);
   }, { viewport: { width: 380, height: 900 } });
+
+  // 320: the clear buttons still fit beside the text and the search icon.
+  await withPage(async (page) => {
+    watch(page);
+    await page.addInitScript(stub);
+    await page.goto(srv.url);
+    await page.waitForSelector('[data-card] [data-group]');
+    await page.fill('[data-filter]', 'billing');
+    await clearFits(page, '[data-page-head] .search', '320 header filter');
+    await page.click('[data-clear-search]');
+    await page.click(`[data-card="${card.id}"] [data-attach]`);
+    await page.waitForSelector('[data-pick]');
+    await page.fill('[data-picker-filter]', 'billing');
+    await clearFits(page, '[data-picker] .search', '320 picker filter');
+    await noOverflow(page, '320 picker filtered');
+    await shootBoth(page, '320-picker-filtered');
+  }, { viewport: { width: 320, height: 900 } });
 
   // Empty: a fresh server with no cards.
   const empty = await bootPlugin(fake.url);

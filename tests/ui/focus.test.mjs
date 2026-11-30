@@ -71,3 +71,19 @@ test('focusTarget focuses a named field inside the matched node with the caret a
   assert.deepEqual([input.selectionStart, input.selectionEnd], [5, 5]);
   assert.equal(s.focusTarget(s.root, { attr: 'data-add-todo', value: 'nope' }), null);
 });
+
+test('restoreFocus does not scroll the restored node into view; focusTarget (an explicit move) may', async () => {
+  const s = await setup();
+  const calls = [];
+  const original = s.win.HTMLElement.prototype.focus;
+  s.win.HTMLElement.prototype.focus = function (opts) { calls.push(opts ?? null); return original.call(this, opts); };
+  s.q('[data-session-row]').focus();
+  const captured = s.captureFocus(s.root);
+  s.build();
+  calls.length = 0;
+  s.restoreFocus(s.root, captured);
+  assert.deepEqual(calls, [{ preventScroll: true }]);
+  calls.length = 0;
+  s.focusTarget(s.root, { attr: 'data-filter' });
+  assert.deepEqual(calls, [null]);
+});

@@ -1,13 +1,11 @@
 import { el, listen, icon } from '../lib/dom.js';
 import { rowContent, rowName, rowTitle } from './sessions.js';
 import { searchField } from './search.js';
+import { ccDownText } from '../lib/text.js';
 
 // Each picker row's session row and each group section's group, for filtering without re-reading the DOM.
 const rowOf = new WeakMap();
 const groupOf = new WeakMap();
-
-/** The cc-down line: the server's error already starts with "cc unreachable" when cc did not answer. */
-export const ccDownText = (error) => (/^cc unreachable\b/i.test(error) ? error : `cc unreachable: ${error}`);
 const matches = (row, q) => !q || `${row.label}\n${row.reason ?? ''}`.toLowerCase().includes(q.toLowerCase());
 
 /** Hides the rows, groups and no-match line that the picker's filter rules out, without a rebuild. */

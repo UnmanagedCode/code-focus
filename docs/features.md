@@ -25,7 +25,7 @@
 
 ## Attached sessions
 
-- The Sessions head carries **Attach**, which opens the picker right below it: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, with a **Filter sessions** field (label and reason, case-insensitive; an `x` button clears it) that takes focus on open. While it filters, each group heading counts visible of total, e.g. `Running (1 of 7)`; otherwise `Running (7)`. Sessions already on this card are disabled and marked `Attached`. The picker closes after an attach, on Close, or on Esc; focus returns to Attach.
+- The Sessions head carries **Attach**, which opens the picker right below it: the sessions of cc's sidebar top pane, grouped as the sidebar groups them, with a **Filter sessions** field (label and reason, case-insensitive; an `x` button, cc's filter clear, empties it and returns focus to it) that takes focus on open. While it filters, each group heading counts visible of total, e.g. `Running (1 of 7)`; otherwise `Running (7)`. Sessions already on this card are disabled and marked `Attached`. The picker closes after an attach, on Close, or on Esc; focus returns to Attach.
 - Offered: live conductors and hand-spawned sessions that have a session id. Not offered: conducted workers, section leads, exited or crashed sessions.
 - A session can be attached to several cards; Detach (×, revealed on row hover or focus) removes it from one card only.
 - Attachments are never pruned automatically.
@@ -33,7 +33,7 @@
 
 ### Groups
 
-Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits), capped at 35% of the viewport height and scrolling inside; a poll keeps its scroll position and any focused row in it. A group heading folds and unfolds its group, per card.
+Groups follow `GROUP_ORDER` in `src/groups.js`; empty groups are hidden and each heading shows its count; Finished adds ` · k new` when k rows are unread. The groups sit in one box styled as cc's sidebar Strip (warning-tinted while anyone waits), capped at 35% of the viewport height and scrolling inside. Each card's strip and an open picker list keep their own scroll position through every poll and every change that rebuilds the cards (an edit, another client's change, a label update); a focused row keeps focus and is not scrolled back into view. A group heading folds and unfolds its group, per card.
 
 | Group | Members | Row reason |
 |---|---|---|

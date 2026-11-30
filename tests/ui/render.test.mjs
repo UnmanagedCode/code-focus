@@ -958,3 +958,37 @@ test('a poll keeps the strip’s scroll position and the focused row inside it',
   assert.equal(q(s, '.strip').scrollTop, 120);
   assert.ok(active(s) === q(s, '[data-session-row="r11"]'));
 });
+
+// ── Review round 2: scroll carry on both rebuild paths, per card ──
+
+const manyRows = (prefix, n) => Array.from({ length: n }, (_, i) => row(`${prefix}${i}`, `${prefix.toUpperCase()}${i}`));
+const scrollCard = (id, title = id) => card({ id, title, groups: [{ key: 'running', heading: 'Running', rows: manyRows(id, 12) }] });
+const stripOf = (s, id) => q(s, `[data-card="${id}"] .strip`);
+
+test('a change to card data that rebuilds the whole list keeps each strip’s scroll position, per card', async () => {
+  const s = await boot({ view: view([scrollCard('a'), scrollCard('b')]) });
+  stripOf(s, 'a').scrollTop = 120;
+  stripOf(s, 'b').scrollTop = 40;
+  const before = q(s, '[data-card="a"]');
+  s.state.view = view([scrollCard('a', 'A renamed'), scrollCard('b')]);
+  await s.tick();
+  assert.ok(q(s, '[data-card="a"]') !== before, 'the list was rebuilt');
+  assert.equal(q(s, '[data-card="a"] h2').textContent, 'A renamed');
+  assert.deepEqual([stripOf(s, 'a').scrollTop, stripOf(s, 'b').scrollTop], [120, 40], 'each card keeps its own value');
+  await s.tick();
+  assert.deepEqual([stripOf(s, 'a').scrollTop, stripOf(s, 'b').scrollTop], [120, 40], 'and through a sessions-only poll');
+});
+
+test('the picker list keeps its scroll position through a poll and through a rebuild of the whole list', async () => {
+  const pk = { cc: { ok: true }, groups: [{ key: 'running', heading: 'Running', rows: manyRows('p', 20) }] };
+  const s = await boot({ view: view([card()]), picker: pk });
+  q(s, '[data-attach]').click();
+  await flush();
+  q(s, '.picker-body').scrollTop = 100;
+  await s.tick();
+  assert.equal(q(s, '.picker-body').scrollTop, 100, 'sessions-only poll');
+  s.state.view = view([card({ title: 'Renamed' })]);
+  await s.tick();
+  assert.equal(q(s, 'h2').textContent, 'Renamed');
+  assert.equal(q(s, '.picker-body').scrollTop, 100, 'whole-list rebuild');
+});

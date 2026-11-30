@@ -56,12 +56,13 @@ export function focusTarget(scope, target) {
   return node;
 }
 
-/** Puts focus back on the node `captured` names, with its caret. Returns whether it found one. */
+/** Puts focus back on the node `captured` names, with its caret, without scrolling. Returns whether it found one. */
 export function restoreFocus(scope, captured) {
   if (!captured) return false;
   const node = findTarget(scope, captured);
   if (!node) return false;
-  node.focus();
+  // The node was focused already: scrolling it into view would undo where the user scrolled its box to.
+  node.focus({ preventScroll: true });
   if (captured.start != null) try { node.setSelectionRange(captured.start, captured.end); } catch { /* no selection */ }
   return true;
 }

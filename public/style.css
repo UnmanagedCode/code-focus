@@ -161,8 +161,10 @@ svg { display: block; }
   font-size: 1rem; line-height: 1.25rem; box-shadow: var(--shadow-xs);
   transition: color 0.15s, box-shadow 0.15s, border-color 0.15s; outline: none;
 }
-/* cc input.tsx: text-base below md (16px, so iOS does not zoom into a field), md:text-sm above. */
+/* cc input.tsx: text-base below md, md:text-sm above; TOUCH_FIELD_TEXT keeps 16px on a coarse pointer at any
+   width, since iOS zooms into a focused field under 16px. The coarse rule must follow the md rule. */
 @media (min-width: 48rem) { .input { font-size: 0.875rem; } }
+@media (pointer: coarse) { .input { font-size: 1rem; } }
 .input::placeholder { color: var(--muted-foreground); }
 .input:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px var(--ring); }
 .dark .input { background: color-mix(in oklab, var(--input) 30%, transparent); }
@@ -225,7 +227,15 @@ html[data-cc-theme] .page-title {
 .page-actions .search { flex: 1 1 12rem; max-width: 20rem; }
 .search-icon { position: absolute; left: 0.625rem; top: 50%; translate: 0 -50%; width: 0.875rem; height: 0.875rem; color: var(--muted-foreground); pointer-events: none; }
 .search-input { padding-left: 2rem; padding-right: 2rem; }
-.search-clear { position: absolute; right: 0; top: 50%; translate: 0 -50%; }
+/* cc features/sidebar/FilterBar.tsx clear button. */
+.search-clear {
+  position: absolute; right: 0.25rem; top: 50%; translate: 0 -50%;
+  display: flex; flex-shrink: 0; align-items: center; justify-content: center;
+  width: 1.5rem; height: 1.5rem; border-radius: var(--radius-md);
+  color: var(--muted-foreground); outline: none;
+}
+.search-clear:hover { color: var(--foreground); }
+.search-clear:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .search-clear .icon { width: 0.875rem; height: 0.875rem; }
 .banner { margin-top: 0.5rem; }
 @media (min-width: 48rem) { .page-head { padding: 0.5rem 1.25rem; } }

@@ -1,8 +1,8 @@
 import { el, clear, listen, icon } from './lib/dom.js';
 import { captureFocus, restoreFocus, focusTarget } from './lib/focus.js';
 import { renderCard, newCardForm } from './render/cards.js';
-import { fillSessions, foldKey } from './render/sessions.js';
-import { ccDownText } from './render/picker.js';
+import { fillSessions, foldKey, scrollOf } from './render/sessions.js';
+import { ccDownText } from './lib/text.js';
 import { searchField } from './render/search.js';
 
 export const POLL_MS = 3000;
@@ -115,11 +115,12 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
   const ctx = () => ({ embedded: !!bridge, ui, refusals, picker, actions, collapsed, folded, ccDown: ccDown() });
 
   // Session sections rebuild on every poll; focus on a row, Detach, Attach, a group toggle or the picker filter is carried across.
-  function renderSessions() {
+  // `scrolls` (card id → scrollOf) carries the scroll positions across a rebuild of the whole list, whose containers start empty.
+  function renderSessions(scrolls = null) {
     const focused = captureFocus(cards);
     for (const card of cardsOf()) {
       const box = sessionsOf(card.id);
-      if (box) fillSessions(box, card, ctx());
+      if (box) fillSessions(box, card, ctx(), scrolls?.get(card.id));
     }
     if (focused && !cards.contains(document.activeElement)) restoreFocus(cards, focused);
   }
@@ -179,6 +180,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     const hadFocus = document.hasFocus();
     const saved = captureDrafts();
     const focused = captureFocus(cards);
+    const scrolls = new Map([...cards.querySelectorAll('[data-sessions]')].map((box) => [box.getAttribute('data-sessions'), scrollOf(box)]));
     deferred = false;
     clear(cards);
     if (ui.newCard) cards.appendChild(newCardForm(actions));
@@ -186,7 +188,7 @@ export function mount(root, { api, bridge, schedule = (fn, ms) => setTimeout(fn,
     if (message) cards.appendChild(message);
     for (const card of cardsOf()) cards.appendChild(renderCard(card, ctx()));
     newButton.disabled = ui.newCard;
-    renderSessions();
+    renderSessions(scrolls);
     applyFilter();
     renderBanner();
     const typing = restoreDrafts(saved, submitted);

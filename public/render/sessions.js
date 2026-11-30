@@ -2,7 +2,10 @@ import { el, listen, clear, icon } from '../lib/dom.js';
 import { renderPicker } from './picker.js';
 
 const refusalKey = (cardId, sid) => `${cardId}\0${sid}`;
+// The boxes in a sessions section that scroll on their own; a rebuild keeps where the user scrolled them to.
 const SCROLLERS = ['.strip', '.picker-body'];
+/** The scroll positions of one sessions section's SCROLLERS, for `fillSessions` to put back. */
+export const scrollOf = (container) => SCROLLERS.map((sel) => container.querySelector(sel)?.scrollTop ?? 0);
 export const foldKey = (cardId, group) => `${cardId}\0${group}`;
 
 /**
@@ -57,10 +60,8 @@ function groupSection(card, g, ctx) {
     el('ul', { class: 'rows', hidden: folded }, g.rows.map((r) => sessionRow(card, r, ctx, g.key === 'inactive'))));
 }
 
-/** Fills one card's sessions section: head with Attach, the picker, then cc's Strip-style groups (a plain list when cc is down). */
-export function fillSessions(container, card, ctx) {
-  // The strip and the picker list scroll on their own; a rebuild keeps where the user scrolled them to.
-  const scrolled = SCROLLERS.map((sel) => container.querySelector(sel)?.scrollTop ?? 0);
+/** Fills one card's sessions section (keeping `scrolled`, by default its own current scroll): head with Attach, the picker, then cc's Strip-style groups (a plain list when cc is down). */
+export function fillSessions(container, card, ctx, scrolled = scrollOf(container)) {
   clear(container);
   const attach = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-attach': card.id, disabled: ctx.ccDown, title: ctx.ccDown ? 'cc is unreachable' : null }, icon('plus'), 'Attach');
   container.appendChild(el('div', { class: 'section-head' },
