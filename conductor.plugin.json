@@ -4,5 +4,5 @@
   "version": "0.1.0",
   "pluginApi": 1,
   "backend": { "start": "npm start", "healthPath": "/api/health" },
-  "frontend": { "path": "/", "navLabel": "Code Focus" }
+  "frontend": { "path": "/", "navLabel": "Focus", "category": "Plan & track", "icon": "target" }
 }

@@ -19,7 +19,7 @@ Details: [docs/features.md](docs/features.md).
 
 1. Once the plugin is on the main checkout's default branch (cc reads the manifest from the main checkout), open cc.
 2. Settings → Plugins → **Rescan**, then **Enable** on the Code Focus row. Equivalent REST: `POST $CONDUCTOR_URL/api/plugins/rescan`, then `POST $CONDUCTOR_URL/api/plugins/code-focus/enable`.
-3. Open **Code Focus** from the app switcher. The backend starts on first use. No `npm install` is needed: there are no runtime dependencies.
+3. Open **Focus** from the app switcher (under the Plan & track category). The backend starts on first use. No `npm install` is needed: there are no runtime dependencies.
 4. After a code change: Settings → Plugins → **Restart** (`POST $CONDUCTOR_URL/api/plugins/code-focus/restart`).
 
 ## Data
