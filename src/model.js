@@ -57,7 +57,7 @@ function todoOf(card, id) {
 export function createCard(doc, body, newId = randomUUID) {
   onlyKeys(body, ['title', 'description']);
   const card = { id: newId(), title: requireText(body.title, 'title', TITLE_MAX), description: body.description === undefined ? '' : description(body.description), todos: [], sessions: [] };
-  doc.cards.push(card);
+  doc.cards.unshift(card);
   return card;
 }
 

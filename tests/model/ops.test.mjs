@@ -74,7 +74,7 @@ test('one session attaches to two cards; detach removes it from one card only; a
   m.attach(doc, a, 's', 'L');
   m.attach(doc, b, 's', 'L');
   m.detach(doc, a, 's');
-  assert.deepEqual(doc.cards.map((c) => c.sessions.length), [0, 1]);
+  assert.deepEqual(doc.cards.map((c) => c.sessions.length), [1, 0], 'b is listed first, a was detached');
   assert.equal(code(() => m.detach(doc, a, 's')), 'SESSION_NOT_ATTACHED');
 });
 
@@ -87,7 +87,7 @@ test('refreshLabels updates every attachment of the session and reports whether 
   m.attach(doc, b, 's', 'old');
   m.attach(doc, b, 't', 'keep');
   assert.equal(m.refreshLabels(doc, new Map([['s', 'new']])), true);
-  assert.deepEqual(doc.cards.flatMap((c) => c.sessions.map((s) => s.label)), ['new', 'new', 'keep']);
+  assert.deepEqual(doc.cards.flatMap((c) => c.sessions.map((s) => s.label)), ['new', 'keep', 'new']);
   assert.equal(m.refreshLabels(doc, new Map([['s', 'new']])), false);
 });
 
@@ -101,7 +101,8 @@ test('a malformed session id is refused (traversal, empty, spaces, over-long, no
 });
 
 const order = (doc) => doc.cards.map((c) => c.id);
-const three = () => { const doc = fresh(); const n = ids(); for (const t of 'abc') m.createCard(doc, { title: t }, n); return doc; };
+// Created in reverse so the list reads id1(a), id2(b), id3(c).
+const three = () => { const doc = fresh(); for (const [t, id] of [['c', 'id3'], ['b', 'id2'], ['a', 'id1']]) m.createCard(doc, { title: t }, () => id); return doc; };
 
 test("moveCard puts a card before its anchor, or at the end with before:null, keeping the others' relative order", () => {
   const doc = three();
@@ -133,11 +134,18 @@ test('moveCard refuses an unknown card (CARD_UNKNOWN), an unknown anchor (ANCHOR
   assert.equal(JSON.stringify(doc), before);
 });
 
-test('a card created after a move lands at the end', () => {
+test('createCard puts each new card first', () => {
+  const doc = fresh();
+  const made = ['id1', 'id2', 'id3'].map((id) => m.createCard(doc, { title: id }, () => id));
+  assert.deepEqual(order(doc), ['id3', 'id2', 'id1']);
+  assert.equal(doc.cards[0], made[2], 'the returned card is the first in the list');
+});
+
+test('a card created after a move lands first, the others keep their order', () => {
   const doc = three();
   m.moveCard(doc, 'id3', { before: 'id1' });
   m.createCard(doc, { title: 'd' }, () => 'id4');
-  assert.deepEqual(order(doc), ['id3', 'id1', 'id2', 'id4']);
+  assert.deepEqual(order(doc), ['id4', 'id3', 'id1', 'id2']);
   m.deleteCard(doc, 'id1');
-  assert.deepEqual(order(doc), ['id3', 'id2', 'id4'], 'a delete keeps the others\' relative order');
+  assert.deepEqual(order(doc), ['id4', 'id3', 'id2'], 'a delete keeps the others\' relative order');
 });

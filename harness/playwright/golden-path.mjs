@@ -147,6 +147,9 @@ async function reorderAutoScroll(b, url) {
     const page = await ctx.newPage();
     watch(page);
     await page.addInitScript(stub);
+    // Creation prepends: put the small UI-created card last, as the drag below starts from the last card.
+    const cards = (await (await fetch(`${url}/api/view`)).json()).cards;
+    await fetch(`${url}/api/cards/${cards.find((c) => c.title === 'Created from the UI').id}/move`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ before: null }) });
     await page.goto(url);
     await page.waitForSelector('[data-card] [data-group]');
     const last = (await cardOrder(page)).at(-1);
@@ -419,6 +422,8 @@ try {
     assert.equal(await page.locator('[data-new-card]').count(), 0, 'the form closed');
     assert.equal(await count(), before + 1, 'one card was created');
     const added = page.locator('[data-card]', { has: page.locator('h2:has-text("Created from the UI")' ) });
+    assert.equal((await cardOrder(page))[0], await added.getAttribute('data-card'), 'the new card is at the top');
+    assert.ok(await page.evaluate(() => window.scrollY) < 50, 'focusing the new card did not scroll the page down');
     await added.locator('[data-add-todo] [name=text]').fill('First todo');
     await added.locator('[data-add-todo] [name=text]').press('Enter');
     await page.waitForSelector('.todo:has-text("First todo")', { timeout: 2000 });
@@ -427,6 +432,7 @@ try {
 
   // Reorder: its own server, so the counts above stay untouched.
   const ids = [seeded.card.id, seeded.long.id, short.id];
+  for (const id of ids) await post(`/api/cards/${id}/move`, { before: null }); // creation prepends; start from the known order
   for (const width of [900, 380, 320]) {
     await withPage(async (page) => {
       watch(page);

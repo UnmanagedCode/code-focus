@@ -65,18 +65,18 @@ export function poster(url) {
   };
 }
 
-/** The main card (3 todos, one done; every top-pane session but f-spare) and the long-text card. */
+/** The long-text card is created first so the main card (3 todos, one done; every top-pane session but f-spare) lands on top. */
 export async function seedCards(url) {
   const post = poster(url);
+  const long = await post('/api/cards', { title: `T${LONG.slice(0, 190)}`, description: `Description ${LONG}` });
+  await post(`/api/cards/${long.id}/todos`, { text: `T${LONG.slice(0, 480)}` });
+  await post(`/api/cards/${long.id}/sessions`, { sessionId: 'f-long' });
   const card = await post('/api/cards', { title: MAIN_TITLE, description: 'Everything needed to land the rework this week.\nKeep an eye on the migration.' });
   for (const text of ['Review the API draft', 'Land the migration', 'Update the docs']) {
     const todo = await post(`/api/cards/${card.id}/todos`, { text });
     if (text.startsWith('Review')) await post(`/api/cards/${card.id}/todos/${todo.id}`, { done: true }, 'PATCH');
   }
   for (const sid of MAIN_ATTACHED) await post(`/api/cards/${card.id}/sessions`, { sessionId: sid });
-  const long = await post('/api/cards', { title: `T${LONG.slice(0, 190)}`, description: `Description ${LONG}` });
-  await post(`/api/cards/${long.id}/todos`, { text: `T${LONG.slice(0, 480)}` });
-  await post(`/api/cards/${long.id}/sessions`, { sessionId: 'f-long' });
   return { card, long };
 }
 
