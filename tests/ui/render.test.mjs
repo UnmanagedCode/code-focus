@@ -767,7 +767,7 @@ test('focus targets after a landed change: Create focuses the new card’s title
   const s = await boot({
     view: view([card()]),
     send: async (method) => {
-      if (method === 'POST') { s.state.view = view([card(), card({ id: 'n1', title: 'New one' })]); return { ok: true, status: 201, body: { id: 'n1' } }; }
+      if (method === 'POST') { s.state.view = view([card({ id: 'n1', title: 'New one' }), card()]); return { ok: true, status: 201, body: { id: 'n1' } }; }
       return { ok: true, status: 200, body: {} };
     },
   });
@@ -776,6 +776,7 @@ test('focus targets after a landed change: Create focuses the new card’s title
   submitEvent(s, q(s, '[data-new-card]'));
   await flush();
   assert.ok(active(s) === q(s, '[data-toggle="n1"]'), 'createCard → the new card’s [data-toggle]');
+  assert.equal(qa(s, '[data-card]')[0].getAttribute('data-card'), 'n1', 'the new card renders first');
   q(s, '[data-edit="c1"]').click();
   submitEvent(s, q(s, '[data-edit-card]'));
   await flush();

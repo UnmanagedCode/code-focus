@@ -65,7 +65,7 @@ test('a failed write leaves focus.json byte-identical, no tmp file, the in-memor
   assert.deepEqual(s.snapshot().cards.map((c) => c.title), ['kept']);
   fail = false;
   await s.mutate(add('after'));
-  assert.deepEqual(s.snapshot().cards.map((c) => c.title), ['kept', 'after']);
+  assert.deepEqual(s.snapshot().cards.map((c) => c.title), ['after', 'kept']);
 });
 
 test('an op that throws writes nothing and does not break the queue', async (t) => {
@@ -123,11 +123,11 @@ test('a focus.json in the current format with no order field loads with cards in
 test('a move persists across a restart', async (t) => {
   const dir = await tmp(t);
   const s1 = await open(dir);
-  await s1.mutate(add('a'));
+  const a = await s1.mutate(add('a'));
   await s1.mutate(add('b'));
-  const c = await s1.mutate(add('c'));
-  await s1.mutate((doc) => m.moveCard(doc, c.id, { before: doc.cards[0].id }));
-  assert.deepEqual(titles(await open(dir)), ['c', 'a', 'b']);
+  await s1.mutate(add('c'));
+  await s1.mutate((doc) => m.moveCard(doc, a.id, { before: doc.cards[0].id }));
+  assert.deepEqual(titles(await open(dir)), ['a', 'c', 'b']);
 });
 
 test('a refused move leaves focus.json byte-identical', async (t) => {
@@ -139,5 +139,5 @@ test('a refused move leaves focus.json byte-identical', async (t) => {
   await assert.rejects(s.mutate((doc) => m.moveCard(doc, a.id, { before: 'gone' })), { code: 'ANCHOR_UNKNOWN' });
   await assert.rejects(s.mutate((doc) => m.moveCard(doc, 'gone', { before: null })), { code: 'CARD_UNKNOWN' });
   assert.deepEqual(await nodeFs.readFile(path.join(dir, 'focus.json')), before);
-  assert.deepEqual(titles(s), ['a', 'b']);
+  assert.deepEqual(titles(s), ['b', 'a']);
 });

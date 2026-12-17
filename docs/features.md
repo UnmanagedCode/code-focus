@@ -14,7 +14,7 @@
 - Per card: Edit (pencil) opens the same form in place of the head and description, with **Save**. Delete (trash) asks inline `Delete card?` with a destructive **Delete** and Cancel.
 - **Collapse**: the title is a button that folds the card to its head. A folded head still shows the badges: `n waiting` (rows in Waiting on you; hidden at 0) and todo progress `done/total` (hidden without todos). A card with anyone waiting gets a warning-tinted border. Editing a folded card unfolds it.
 - Collapse state, group folds and the filter live in page memory only: they reset on reload.
-- **Reorder**: each card head has a grip (`Move card`, left of Edit) and the list is one manual order. A new card goes at the end; deleting keeps the others' order; there is no archive.
+- **Reorder**: each card head has a grip (`Move card`, left of Edit) and the list is one manual order. A new card goes at the top; deleting keeps the others' order; there is no archive.
   - Drag the grip: after a few pixels of movement the card dims and a line marks where it would land; releasing moves it. Dropping where it already sits, Esc, or a cancelled pointer sends nothing. Near the top (under the sticky header) or bottom edge of the viewport the page scrolls by itself. Touch drags work from the grip without a long press; the rest of the page still pans.
   - Keyboard on the focused grip: ↑/↓ move one place, Home/End move to the top/bottom. A key at an end keeps its default.
   - The move shows at once and the server's order replaces it; a refused move (e.g. the card it was placed before was deleted elsewhere) shows the error and restores the server's order. After a move the live region announces `Moved to position N of M`.

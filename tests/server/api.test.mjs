@@ -55,9 +55,10 @@ test('every route returns its documented status and shape', async (t) => {
   const ticked = await api.call('PATCH', `/api/cards/${id}/todos/${todo.json.id}`, { done: true });
   assert.deepEqual([ticked.status, ticked.json.done], [200, true]);
   const second = (await api.call('POST', '/api/cards', { title: 'Second' })).json.id;
-  const moved = await api.call('POST', `/api/cards/${second}/move`, { before: id });
+  assert.deepEqual((await api.call('GET', '/api/view')).json.cards.map((c) => c.id), [second, id], 'a new card is listed first');
+  const moved = await api.call('POST', `/api/cards/${id}/move`, { before: second });
   assert.equal(moved.status, 204);
-  assert.deepEqual((await api.call('GET', '/api/view')).json.cards.map((c) => c.id), [second, id], 'the view lists the new order');
+  assert.deepEqual((await api.call('GET', '/api/view')).json.cards.map((c) => c.id), [id, second], 'the view lists the new order');
   assert.equal((await api.call('DELETE', `/api/cards/${second}`, {})).status, 204);
   const att = await api.call('POST', `/api/cards/${id}/sessions`, { sessionId: 'live1' });
   assert.equal(att.status, 201);
@@ -130,7 +131,7 @@ test('move refuses an unknown card 404 CARD_UNKNOWN, a stale anchor 409 ANCHOR_U
   for (const [method, p, body, headers, status, errCode] of attempts) {
     const r = await api.call(method, p, body, headers);
     assert.deepEqual([r.status, r.json.code], [status, errCode], `${method} ${p} ${JSON.stringify(body)}`);
-    assert.deepEqual(await order(), [a, b]);
+    assert.deepEqual(await order(), [b, a]);
   }
 });
 

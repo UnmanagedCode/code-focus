@@ -22,7 +22,7 @@ Browser poll (`POLL_MS`) → `GET api/view` → `service.view()` → one `ccClie
 
 ## Store
 
-- `$CONDUCTOR_PLUGIN_DATA_DIR/focus.json`: `{version, cards:[{id,title,description,todos:[{id,text,done}], sessions:[{sessionId,label}]}]}`. The order of `cards` is the card order: `model.moveCard` is the only op that permutes it, `createCard` appends and `deleteCard` filters. There is no order field. Directory mode `0700`, file `0600`.
+- `$CONDUCTOR_PLUGIN_DATA_DIR/focus.json`: `{version, cards:[{id,title,description,todos:[{id,text,done}], sessions:[{sessionId,label}]}]}`. The order of `cards` is the card order: `model.moveCard` is the only op that permutes it, `createCard` prepends and `deleteCard` filters. There is no order field. Directory mode `0700`, file `0600`.
 - `mutate(op)` runs on one promise queue: clone the latest committed doc, apply `op`, write atomically (temp file in the same directory, sync, rename), then commit the clone in memory. A throwing op or a failed write changes nothing and removes the temp file (`STORE_WRITE_FAILED`).
 - `load()`: a missing file is an empty doc and nothing is written until the first mutation; bad JSON or an unsupported version makes every later call throw (`STORE_UNREADABLE`, `STORE_VERSION_UNSUPPORTED`) and the file is never touched.
 - Attachments are never pruned by cc state. `label` is the last-seen `displayLabel`; `service.view()` refreshes it for every attachment of a session whose live label changed (a failure is logged and the view still answers).
